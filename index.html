@@ -1,0 +1,1163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#01090e">
+<title>Deep Light · a 90-second VR dive</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #01090e; overflow: hidden; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #e6fbff; }
+  canvas { display: block; touch-action: none; }
+  #intro {
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px; padding: 24px; text-align: center; z-index: 10;
+    background: radial-gradient(ellipse at 50% 25%, #0a3a4a 0%, #041c27 45%, #010508 100%);
+    transition: opacity .8s ease;
+  }
+  #intro.hide { opacity: 0; pointer-events: none; }
+  #intro h1 { margin: 0; font-size: clamp(44px, 11vw, 96px); letter-spacing: .02em; font-weight: 800;
+    background: linear-gradient(180deg, #ffffff, #7ff3ff 55%, #ff3b5c); -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 0 24px rgba(90, 230, 255, .3)); }
+  #intro p { margin: 0; max-width: 34em; line-height: 1.5; color: #a9dbe6; font-size: clamp(15px, 3.8vw, 18px); }
+  #intro .warn { color: #ff8a9b; font-size: 14px; }
+  .btns { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }
+  .btns button {
+    font: inherit; font-weight: 700; font-size: 18px; padding: 14px 26px; border-radius: 999px; border: 0; cursor: pointer;
+    color: #021520; background: #7ff3ff; box-shadow: 0 0 30px rgba(127, 243, 255, .45);
+  }
+  .btns button.alt { background: transparent; color: #7ff3ff; border: 2px solid #7ff3ff; box-shadow: none; }
+  button[hidden] { display: none !important; }
+  .tips { font-size: 13px !important; color: #6fa7b4 !important; }
+  /* the classic rectangle in the corner */
+  #vrCorner {
+    position: fixed; right: 20px; bottom: 20px; z-index: 30; padding: 12px 18px; min-width: 130px;
+    border: 1px solid #fff; border-radius: 4px; background: rgba(0, 0, 0, .25); color: #fff;
+    font: 600 13px system-ui, sans-serif; letter-spacing: .1em; text-align: center; cursor: pointer; opacity: .6; transition: opacity .2s;
+  }
+  #vrCorner:hover { opacity: 1; }
+  #vrCorner:disabled { cursor: default; opacity: .4; }
+  #swim {
+    position: fixed; left: 20px; bottom: 26px; z-index: 30; width: 84px; height: 84px; border-radius: 50%;
+    border: 2px solid #7ff3ff; background: rgba(4, 30, 40, .5); color: #7ff3ff; font: 700 14px system-ui; touch-action: none; user-select: none;
+  }
+  #swim.on { background: rgba(127, 243, 255, .35); }
+  #hud { position: fixed; left: 12px; bottom: 10px; font-size: 12px; color: #5f97a3; z-index: 5; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="intro">
+  <h1>Deep Light</h1>
+  <p>You are a diver, 812 metres down. Your torch is old. Your oxygen is running low. It starts beautiful. It does not stay that way.</p>
+  <p class="tips">Walk around in your play area, or swim with the left thumbstick. Right thumbstick turns. Sound on.</p>
+  <div class="btns">
+    <button id="vrBtn" hidden>Enter VR</button>
+    <button id="startBtn" class="alt">Start on this screen</button>
+  </div>
+  <p class="tips">Phone: hold it up and turn around (iPhone: tap Allow), hold the Swim button to move. Laptop: drag to look, WASD to swim.</p>
+  <p class="warn">Intense: sudden scares, total darkness, loud sounds. Not for anyone with a heart condition, epilepsy, pregnancy or a fear of deep water. Stand still during the dark parts. Take the headset off any time.</p>
+</div>
+<button id="vrCorner" disabled>VR…</button>
+<button id="swim" hidden>SWIM</button>
+<div id="hud"></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+// =====================================================================
+// TIMELINE (seconds). Calm → awe → dread → jump scare → terror → relief → one last scare.
+// =====================================================================
+const T = {
+  WHALE_CALL: 14, WHALE_IN: 16, WHALE_OUT: 37,
+  ANG: 39, ANG_END: 51,
+  SHARK: 52, SHARK_END: 63,
+  KRAKEN: 64, KRAKEN_END: 77,
+  FINALE: 77, EYE: 86.5, FADE: 91.5, LOOP: 94,
+};
+const SCENES = [['Jellyfish', 0], ['Whale', 12.5], ['Lights out', 38.5], ['Shark', 51.5], ['Kraken', 63.5], ['Finale', 76.5], ['The eye', 85.5]];
+
+// =====================================================================
+// RENDERER / SCENE
+// =====================================================================
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setFoveation(1);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const BG = new THREE.Color(0x021520), BG_DARK = new THREE.Color(0x000203), FOG = new THREE.Color(0x03202e);
+scene.background = BG.clone();
+scene.fog = new THREE.FogExp2(FOG.getHex(), 0.03);
+
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 200);
+camera.rotation.order = 'YXZ';
+const rig = new THREE.Group(); rig.add(camera); scene.add(rig);
+camera.position.set(0, 1.4, 0);
+
+const hemi = new THREE.HemisphereLight(0x6fd6ff, 0x021018, 1.1); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0x9fe8ff, 1.4); sun.position.set(3, 20, 2); scene.add(sun);
+const lureLight = new THREE.PointLight(0x9fffe0, 0, 9, 1.6); scene.add(lureLight); // always in scene (no shader recompiles)
+
+const U = { uTime: { value: 0 }, uPx: { value: 600 }, uDim: { value: 1 } };
+function updatePx() {
+  if (renderer.xr.isPresenting) return;
+  U.uPx.value = innerHeight * renderer.getPixelRatio() / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+}
+updatePx();
+
+const SPRITE_FRAG = `varying vec3 vC; varying float vA;
+  void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d); a *= a; gl_FragColor = vec4(vC, a * vA); }`;
+const pointsMat = (vertex, extra = {}) => new THREE.ShaderMaterial({
+  uniforms: { ...U, ...extra }, vertexShader: vertex, fragmentShader: SPRITE_FRAG,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+});
+
+// temps
+const V = () => new THREE.Vector3();
+const head = V(), fwd = V(), fwdFlat = V(), rightFlat = V(), UP = new THREE.Vector3(0, 1, 0);
+const tA = V(), tB = V(), tC = V(), tQ = new THREE.Quaternion();
+const smooth = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+const win = (t, a, b, f = 0.8) => smooth(a, a + f, t) * (1 - smooth(b - f, b, t));
+const rand = (a, b) => a + Math.random() * (b - a);
+
+// =====================================================================
+// ENVIRONMENT
+// =====================================================================
+{ // water column dome
+  const m = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false, uniforms: U,
+    vertexShader: `varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+    fragmentShader: `uniform float uTime, uDim; varying vec3 vP;
+      void main(){ float y = vP.y;
+        vec3 c = mix(vec3(0.004,0.03,0.05), vec3(0.01,0.12,0.17), smoothstep(-0.3, 0.35, y));
+        c = mix(c, vec3(0.12,0.42,0.5), smoothstep(0.45, 1.0, y));
+        vec2 q = vP.xz / max(y, 0.2) * 3.0;
+        float ca = sin(q.x*3.1 + uTime*0.6 + sin(q.y*2.3 + uTime*0.4)) * sin(q.y*2.7 - uTime*0.5 + sin(q.x*1.9 - uTime*0.3));
+        c += vec3(0.12,0.3,0.34) * smoothstep(0.55, 1.0, y) * pow(max(ca, 0.), 3.) * 0.7;
+        gl_FragColor = vec4(c * (0.06 + 0.94*uDim), 1.); }`,
+  });
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(90, 48, 24), m));
+}
+const sandTex = (() => {
+  const N = 512, c = document.createElement('canvas'); c.width = c.height = N; const x = c.getContext('2d'), img = x.createImageData(N, N);
+  for (let i = 0; i < N * N; i++) {
+    const px = i % N, py = (i / N) | 0, k = 2 * Math.PI / N;
+    const rip = 0.5 + 0.5 * Math.sin(px * k * 6 + Math.sin(py * k * 2) * 2.5 + Math.sin(py * k * 5) * 0.6);
+    const v = 105 + rip * 45 + (Math.random() - 0.5) * 80;
+    img.data.set([v * 0.72, v * 0.86, v * 0.84, 255], i * 4);
+  }
+  x.putImageData(img, 0, 0);
+  for (let i = 0; i < 160; i++) { x.fillStyle = `rgba(${Math.random() < .5 ? '20,30,30' : '200,215,205'},${rand(.05, .18)})`; x.beginPath(); x.arc(rand(0, N), rand(0, N), rand(1, 5), 0, 7); x.fill(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(48, 48); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+})();
+const floorMat = new THREE.MeshStandardMaterial({ map: sandTex, color: 0x5f8a8c, roughness: 1 });
+floorMat.onBeforeCompile = sh => {
+  sh.uniforms.uTime = U.uTime; sh.uniforms.uDim = U.uDim;
+  sh.vertexShader = 'varying vec3 vWP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  sh.fragmentShader = 'uniform float uTime, uDim; varying vec3 vWP;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    vec2 q = vWP.xz * 0.6;
+    float c1 = sin(q.x*2.1 + uTime*0.9 + sin(q.y*1.7 + uTime*0.6)*1.5) * sin(q.y*2.3 - uTime*0.7 + sin(q.x*1.3 - uTime*0.5)*1.5);
+    totalEmissiveRadiance += vec3(0.25, 0.55, 0.6) * pow(max(c1, 0.0), 4.0) * 0.3 * uDim * (1.0 - smoothstep(8.0, 40.0, length(vWP.xz)));`);
+};
+const floor = new THREE.Mesh(new THREE.CircleGeometry(85, 96), floorMat);
+floor.rotation.x = -Math.PI / 2; scene.add(floor);
+{ // rocks for parallax while walking
+  const rockTex = sandTex.clone(); rockTex.repeat.set(2, 2); rockTex.needsUpdate = true;
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x3c5a5c, map: rockTex, roughness: 1 });
+  for (let i = 0; i < 38; i++) {
+    const g = new THREE.IcosahedronGeometry(1, 4), p = g.attributes.position, ph = [rand(0, 9), rand(0, 9), rand(0, 9)];
+    for (let k = 0; k < p.count; k++) {
+      const x = p.getX(k), y = p.getY(k), z = p.getZ(k);
+      const n = 1 + 0.18 * Math.sin(x * 2.3 + ph[0]) * Math.sin(y * 2.9 + ph[1]) + 0.12 * Math.sin(z * 3.7 + ph[2]) + 0.05 * Math.sin((x + y + z) * 9);
+      p.setXYZ(k, x * n, y * n * (y < -0.2 ? 0.6 : 1), z * n);
+    }
+    g.computeVertexNormals();
+    const r = new THREE.Mesh(g, rockMat), a = rand(0, 6.28), d = rand(7, 34), s = rand(0.4, 2.6);
+    r.position.set(Math.cos(a) * d, s * 0.3, Math.sin(a) * d); r.scale.set(s * rand(1, 1.8), s, s * rand(1, 1.6)); r.rotation.y = rand(0, 6);
+    scene.add(r);
+  }
+}
+{ // plankton
+  const N = 1000, pos = new Float32Array(N * 3), seed = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const r = 1 + Math.pow(Math.random(), 0.7) * 32, a = rand(0, 6.28); pos.set([Math.cos(a) * r, 0.03, Math.sin(a) * r], i * 3); seed[i] = Math.random(); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+  scene.add(new THREE.Points(g, pointsMat(`uniform float uTime, uPx, uDim; attribute float aSeed; varying vec3 vC; varying float vA;
+    void main(){ vec4 mv = modelViewMatrix*vec4(position,1.); gl_PointSize = (0.06 + aSeed*0.08) * uPx / -mv.z;
+      gl_Position = projectionMatrix*mv; vA = (0.25 + 0.75*uDim) * (0.35 + 0.65*pow(0.5+0.5*sin(uTime*(0.6+aSeed)+aSeed*40.), 3.));
+      vC = mix(vec3(0.2,0.9,1.), vec3(0.4,1.,0.7), aSeed); }`)));
+}
+const kelp = [];
+for (let i = 0; i < 50; i++) {
+  const r = rand(5, 28), a = rand(0, 6.28), h = rand(2.5, 8), n = 14, g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x1fae8a, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+  l.position.set(Math.cos(a) * r, 0, Math.sin(a) * r); l.userData = { h, n, ph: rand(0, 10) }; l.frustumCulled = false;
+  scene.add(l); kelp.push(l);
+}
+const rayMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
+  uniforms: { uO: { value: 0.11 } },
+  vertexShader: `varying float vY; varying vec3 vN; varying vec3 vV;
+    void main(){ vY = uv.y; vec4 mv = modelViewMatrix*vec4(position,1.); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
+  fragmentShader: `uniform float uO; varying float vY; varying vec3 vN; varying vec3 vV;
+    void main(){ gl_FragColor = vec4(vec3(0.55,0.9,1.0), uO * pow(abs(dot(vN, vV)), 2.) * smoothstep(0.0, 0.7, vY)); }`,
+});
+const rays = [];
+for (let i = 0; i < 7; i++) {
+  const ray = new THREE.Mesh(new THREE.CylinderGeometry(0.5, rand(2.6, 4.6), 44, 24, 1, true), rayMat);
+  const a = rand(0, 6.28), r = rand(5, 21); ray.position.set(Math.cos(a) * r, 20, Math.sin(a) * r);
+  ray.userData = { rx: rand(-.12, .12), rz: rand(-.12, .12), ph: rand(0, 9) }; scene.add(ray); rays.push(ray);
+}
+{ // marine snow (follows you)
+  const N = 3500, pos = new Float32Array(N * 3), seed = new Float32Array(N);
+  for (let i = 0; i < N; i++) { pos.set([rand(-25, 25), rand(0, 20), rand(-25, 25)], i * 3); seed[i] = Math.random(); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+  var snow = new THREE.Points(g, pointsMat(`uniform float uTime, uPx, uDim; attribute float aSeed; varying vec3 vC; varying float vA;
+    void main(){ vec3 p = position; p.y = mod(p.y - uTime*(0.08+aSeed*0.15), 20.);
+      p.x += sin(uTime*0.3 + aSeed*20.)*0.4; p.z += cos(uTime*0.25 + aSeed*17.)*0.4;
+      vec4 mv = modelViewMatrix*vec4(p,1.); gl_PointSize = (0.025 + aSeed*0.03) * uPx / -mv.z;
+      gl_Position = projectionMatrix*mv; vA = 0.2 + 0.4*uDim; vC = vec3(0.7,0.95,1.); }`));
+  snow.frustumCulled = false; scene.add(snow);
+}
+
+// glow sprite texture
+const glowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+  const gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = gr; x.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c);
+})();
+
+// world-space particle bursts (sparkles, bubbles, sand)
+const bursts = [];
+function spawnBurst(pos, color, n = 70, speed = 1.6, size = 0.05, life = 1.6, up = 0) {
+  const P = new Float32Array(n * 3), vel = [];
+  for (let i = 0; i < n; i++) { const v = new THREE.Vector3().randomDirection().multiplyScalar(speed * rand(0.3, 1)); v.y += up * rand(0.5, 1); vel.push(v); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  const p = new THREE.Points(g, new THREE.PointsMaterial({ color, size, map: glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  p.position.copy(pos); p.frustumCulled = false; scene.add(p); bursts.push({ p, vel, age: 0, life });
+}
+
+// =====================================================================
+// JELLYFISH (look at them to light them up)
+// =====================================================================
+const PALETTE = [0x58f3ff, 0xff5fd2, 0x9a7cff, 0x5dffc0, 0xffa0e0, 0x6fb6ff];
+const jellies = [], hitMeshes = [];
+const bellGeo = new THREE.SphereGeometry(1, 40, 20, 0, Math.PI * 2, 0, Math.PI * 0.55);
+const JN = 14;
+for (let i = 0; i < JN; i++) {
+  const col = new THREE.Color(PALETTE[i % PALETTE.length]), size = rand(0.32, 0.55);
+  const a = -Math.PI / 2 + (i / JN) * Math.PI * 2 + rand(-.15, .15), r = rand(2.8, 7);
+  const group = new THREE.Group(); group.position.set(Math.cos(a) * r, rand(1.1, 3.2), Math.sin(a) * r);
+  const bellMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    uniforms: { uColor: { value: col }, uGlow: { value: 0 } },
+    vertexShader: `varying vec3 vN; varying vec3 vV; varying float vY;
+      void main(){ vY = position.y; vec4 mv = modelViewMatrix*vec4(position,1.); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uGlow; varying vec3 vN; varying vec3 vV; varying float vY;
+      void main(){ float f = pow(1. - abs(dot(vN, vV)), 2.2); float rings = 0.5 + 0.5*sin(vY*28.);
+        gl_FragColor = vec4(uColor * (0.2 + f*1.6 + rings*0.15) * (0.35 + uGlow*1.6), (0.12 + f*0.85) * (0.45 + 0.55*uGlow)); }`,
+  });
+  const bell = new THREE.Mesh(bellGeo, bellMat); bell.scale.setScalar(size); group.add(bell);
+  const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: col, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.35 }));
+  core.scale.setScalar(size * 2.2); core.position.y = size * 0.3; group.add(core);
+  const tentacles = [];
+  for (let k = 0; k < 8; k++) {
+    const n = 18, g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
+    l.userData = { ang: (k / 8) * Math.PI * 2, len: size * rand(2.2, 4.4), n, ph: rand(0, 6) }; l.frustumCulled = false; group.add(l); tentacles.push(l);
+  }
+  const hit = new THREE.Mesh(new THREE.SphereGeometry(size * 1.7, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
+  hit.position.y = -size * 0.4; hit.userData.jelly = i; group.add(hit); hitMeshes.push(hit);
+  scene.add(group);
+  jellies.push({ group, bell, bellMat, core, tentacles, size, col, glow: 0, target: 0, lit: false, base: group.position.clone(), ph: rand(0, 10) });
+}
+let litCount = 0;
+function ignite(i, quiet) {
+  const j = jellies[i]; if (j.lit) return;
+  j.lit = true; j.target = 1; litCount++;
+  j.group.getWorldPosition(tA); spawnBurst(tA, j.col, 70, 1.6, 0.05, 1.6);
+  if (!quiet) chime(litCount - 1);
+}
+
+// =====================================================================
+// FISH SCHOOL (swirls around you, flees from the shark)
+// =====================================================================
+const FN = 220;
+const fishGeo = new THREE.ConeGeometry(0.035, 0.17, 5); fishGeo.rotateX(Math.PI / 2); fishGeo.scale(0.4, 1, 1);
+const fish = new THREE.InstancedMesh(fishGeo, new THREE.MeshStandardMaterial({ color: 0x8aa7b0, metalness: 0.8, roughness: 0.35, emissive: 0x041820 }), FN);
+fish.instanceMatrix.setUsage(THREE.DynamicDrawUsage); fish.frustumCulled = false; scene.add(fish);
+const F = [], dummy = new THREE.Object3D(), schoolC = new THREE.Vector3();
+for (let i = 0; i < FN; i++) {
+  F.push({ th: rand(0, 6.28), r: rand(3.6, 6.2), h: rand(0.6, 3.2), sp: rand(0.45, 0.8), ph: rand(0, 10) });
+  fish.setColorAt(i, new THREE.Color().setHSL(rand(0.5, 0.6), 0.3, rand(0.45, 0.8)));
+}
+let schoolSpread = 1, schoolScale = 0;
+
+// =====================================================================
+// MANTA RAYS (glide overhead)
+// =====================================================================
+function makeManta() {
+  const g = new THREE.PlaneGeometry(4.4, 2.4, 30, 10); g.rotateX(-Math.PI / 2);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), ax = Math.abs(x) / 2.2, w = Math.pow(Math.max(0, 1 - ax), 0.8) * 1.15 + 0.05;
+    p.setZ(i, (-z / 1.2) * w - ax * 0.7 + 0.3); p.setY(i, (1 - Math.min(ax * 2.5, 1)) * 0.16 * (1 - Math.abs(z / 1.2)));
+  }
+  g.computeVertexNormals();
+  const m = new THREE.MeshStandardMaterial({ color: 0x1d3446, roughness: 0.7, side: THREE.DoubleSide });
+  const u = { uT: { value: 0 } };
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uT = u.uT;
+    sh.vertexShader = 'uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+      `#include <begin_vertex>
+       transformed.y += sin(uT*1.7 - abs(position.x)*0.7) * pow(abs(position.x), 1.4) * 0.32;`);
+  };
+  const mesh = new THREE.Mesh(g, m);
+  const tail = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, -0.9), new THREE.Vector3(0, 0, -3.4)]), new THREE.LineBasicMaterial({ color: 0x2b4a5e }));
+  const grp = new THREE.Group(); grp.add(mesh, tail); scene.add(grp);
+  return { grp, u, a: rand(0, 6.28), r: rand(9, 14), y: rand(5, 8.5), sp: rand(0.1, 0.16) * (Math.random() < .5 ? 1 : -1), ph: rand(0, 6) };
+}
+const mantas = [makeManta(), makeManta(), makeManta()];
+
+// =====================================================================
+// WHALE OF LIGHT (awe)
+// =====================================================================
+const whale = (() => {
+  const L = 20, R = 2.3, P = [], AU = [], AF = [], AS = [];
+  const add = (x, y, z, u, fin) => { P.push(x, y, z); AU.push(u); AF.push(fin); AS.push(Math.random()); };
+  const prof = u => (u < 0.22 ? Math.sin((u / 0.22) * Math.PI / 2) : Math.pow(1 - (u - 0.22) / 0.78, 1.25)) * 0.94 + 0.06;
+  for (let i = 0; i < 9000; i++) { const u = Math.random(), r = R * prof(u) * rand(0.82, 1), th = rand(0, 6.28); let y = Math.sin(th) * r * 0.78; if (u < 0.2 && y > 0) y *= 0.8; add(Math.cos(th) * r, y, L / 2 - u * L, u, 0); }
+  for (let i = 0; i < 1400; i++) { const u = Math.random() * 0.95, r = R * prof(u); if (i % 2) add(0, r * 0.78, L / 2 - u * L, u, 0); else if (u < 0.45) { const th = -Math.PI / 2 + (Math.floor(Math.random() * 9) - 4) * 0.12; add(Math.cos(th) * r, Math.sin(th) * r * 0.78, L / 2 - u * L, u, 0); } }
+  for (let i = 0; i < 1800; i++) { const s = rand(-1, 1), chord = 1.9 * (1 - s * s * 0.85); add(s * 4.6, 0, -L / 2 - 0.2 - Math.random() * chord - Math.abs(s) * 1.1, 1.0, 0); }
+  for (let i = 0; i < 1600; i++) { const side = i % 2 ? 1 : -1, t = Math.random(), w = (1 - t) * 1.3 * Math.random(), r0 = R * prof(0.3) * 0.9; add(side * (r0 + t * 5.5), -0.6 - t, L / 2 - 0.3 * L - t * 2.4 - w, 0.3, 1); }
+  for (const side of [-1, 1]) for (let i = 0; i < 40; i++) add(side * R * 0.8, -0.2 + rand(-.07, .07), L / 2 - 0.13 * L + rand(-.07, .07), -1, 0);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('aU', new THREE.Float32BufferAttribute(AU, 1));
+  g.setAttribute('aFin', new THREE.Float32BufferAttribute(AF, 1)); g.setAttribute('aSeed', new THREE.Float32BufferAttribute(AS, 1));
+  const m = pointsMat(`uniform float uTime, uPx, uAlpha; attribute float aU, aFin, aSeed; varying vec3 vC; varying float vA;
+    void main(){ vec3 p = position; float u = max(aU, 0.);
+      p.y += sin(uTime*1.4 - u*5.0) * 1.1 * u*u; p.y += aFin * sin(uTime*1.1) * (abs(p.x) - 2.0) * 0.22;
+      vec4 mv = modelViewMatrix*vec4(p,1.); gl_PointSize = (aU < 0. ? 0.22 : (0.08 + aSeed*0.12)) * uPx / -mv.z;
+      gl_Position = projectionMatrix*mv;
+      vA = uAlpha * 0.6 * (0.35 + 0.65*pow(0.5+0.5*sin(uTime*2. + aSeed*30. - u*8.), 2.));
+      vC = aU < 0. ? vec3(1.) : mix(vec3(0.45,0.98,1.0), vec3(0.6,0.45,1.0), smoothstep(0.1, 1.0, u)); }`, { uAlpha: { value: 0 } });
+  const pts = new THREE.Points(g, m); pts.frustumCulled = false;
+  const grp = new THREE.Group(); grp.add(pts); grp.visible = false; scene.add(grp);
+  return { grp, mat: m };
+})();
+const WP_BASE = [new THREE.Vector3(3, 10, 48), new THREE.Vector3(0, 7.5, -10), new THREE.Vector3(25, 7.5, -25), new THREE.Vector3(-40, 8, -18)];
+const WP = WP_BASE.map(v => v.clone());
+const bez = (out, P, t) => { const u = 1 - t; return out.set(0, 0, 0).addScaledVector(P[0], u * u * u).addScaledVector(P[1], 3 * u * u * t).addScaledVector(P[2], 3 * u * t * t).addScaledVector(P[3], t * t * t); };
+const bezTan = (out, P, t) => { const u = 1 - t; return out.set(0, 0, 0).addScaledVector(tC.subVectors(P[1], P[0]), 3 * u * u).addScaledVector(tC.subVectors(P[2], P[1]), 6 * u * t).addScaledVector(tC.subVectors(P[3], P[2]), 3 * t * t); };
+function placeWhalePath() { // rotate so "behind you" is really behind you, wherever you walked
+  const yaw = Math.atan2(-fwdFlat.x, -fwdFlat.z);
+  WP_BASE.forEach((v, i) => WP[i].copy(v).applyAxisAngle(UP, yaw).add(tA.set(head.x, 0, head.z)));
+}
+
+// =====================================================================
+// ANGLERFISH (the lights go out)
+// =====================================================================
+const angler = (() => {
+  const S = 1.5, grp = new THREE.Group(), inner = new THREE.Group(); inner.scale.setScalar(S); grp.add(inner);
+  const skin = new THREE.MeshStandardMaterial({ color: 0x3a2722, roughness: 0.85, flatShading: true });
+  const bg = new THREE.IcosahedronGeometry(1.1, 3); const bp = bg.attributes.position;
+  for (let i = 0; i < bp.count; i++) { const k = 1 + 0.06 * Math.sin(bp.getX(i) * 9) * Math.cos(bp.getY(i) * 7); bp.setXYZ(i, bp.getX(i) * k, bp.getY(i) * k * 0.85, bp.getZ(i) * k * 1.1); }
+  bg.computeVertexNormals(); inner.add(new THREE.Mesh(bg, skin));
+  const mouth = new THREE.Mesh(new THREE.CircleGeometry(0.72, 40), new THREE.MeshBasicMaterial({ color: 0x050000 }));
+  mouth.position.set(0, -0.15, 1.24); inner.add(mouth);
+  const toothMat = new THREE.MeshStandardMaterial({ color: 0xeaf6ff, emissive: 0x000000, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.92 });
+  const upper = new THREE.Group(), lower = new THREE.Group(); inner.add(upper, lower);
+  for (let i = 0; i < 15; i++) {
+    const a = Math.PI * (0.08 + 0.84 * i / 14), len = rand(0.22, 0.5);
+    const tU = new THREE.Mesh(new THREE.ConeGeometry(0.03, len, 6), toothMat); tU.rotation.z = Math.PI; tU.position.set(Math.cos(a) * 0.68, -0.15 + Math.sin(a) * 0.3 - len / 2, 1.3); upper.add(tU);
+    const tL = new THREE.Mesh(new THREE.ConeGeometry(0.03, len * 1.2, 6), toothMat); tL.position.set(Math.cos(a) * 0.66, -0.15 - Math.sin(a) * 0.36 + len * 0.6, 1.34); tL.rotation.x = -0.25; lower.add(tL);
+  }
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 8), eyeMat); e.position.set(s * 0.55, 0.42, 0.9); inner.add(e); }
+  const stalk = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.85, 0.3), new THREE.Vector3(0, 1.55, 0.7), new THREE.Vector3(0, 1.4, 1.5), new THREE.Vector3(0, 0.9, 1.9)]), 24, 0.025, 6), skin);
+  inner.add(stalk);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xcfffee }));
+  bulb.position.set(0, 0.9, 1.9); inner.add(bulb);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x9fffe0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  halo.scale.setScalar(0.45); bulb.add(halo);
+  grp.visible = false; scene.add(grp);
+  return { grp, inner, upper, lower, mouth, bulb, eyeMat, S, anchor: new THREE.Vector3(), dir: new THREE.Vector3() };
+})();
+
+// realistic skin: mottling, scars and gill slits (u = around the body, v = tail→nose)
+function sharkSkin() {
+  const W = 1024, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  x.fillStyle = '#d8d8d8'; x.fillRect(0, 0, W, H);
+  for (let i = 0; i < 2600; i++) { x.fillStyle = `rgba(${Math.random() < .7 ? '60,60,64' : '255,255,255'},${rand(.02, .08)})`; x.beginPath(); x.ellipse(rand(0, W), rand(0, H), rand(2, 26), rand(1, 8), rand(0, 3), 0, 7); x.fill(); }
+  x.strokeStyle = 'rgba(255,255,255,.35)'; x.lineWidth = 1.5;
+  for (let i = 0; i < 14; i++) { const sx = rand(0, W), sy = rand(80, 420); x.beginPath(); x.moveTo(sx, sy); x.lineTo(sx + rand(-40, 40), sy + rand(-60, 60)); x.stroke(); }
+  x.strokeStyle = 'rgba(25,22,26,.95)'; x.lineWidth = 5; x.lineCap = 'round';
+  for (const cx of [W * 0.25, W * 0.75]) for (let k = 0; k < 5; k++) {
+    const y = 96 + k * 13; x.beginPath(); x.moveTo(cx - 62 + k * 3, y); x.quadraticCurveTo(cx, y + 9, cx + 62 - k * 3, y + 2); x.stroke();
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+
+// =====================================================================
+// SHARK (circles, then lunges for a bite)
+// =====================================================================
+const shark = (() => {
+  const S = 1.65, grp = new THREE.Group(), body = new THREE.Group(); body.scale.setScalar(S); grp.add(body);
+  const u = { uSwim: { value: 0 }, uAmp: { value: 0.25 } };
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide });
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uSwim = u.uSwim; sh.uniforms.uAmp = u.uAmp;
+    sh.vertexShader = 'uniform float uSwim; uniform float uAmp;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+      `#include <begin_vertex>
+       float tz = clamp((0.9 - position.z) / 2.8, 0., 1.);
+       transformed.x += sin(uSwim - position.z * 1.8) * uAmp * tz * tz;`);
+  };
+  const colorize = g => {
+    const p = g.attributes.position, c = new Float32Array(p.count * 3), top = new THREE.Color(0x3e4f5c), belly = new THREE.Color(0xaeb9bd), tmp = new THREE.Color();
+    for (let i = 0; i < p.count; i++) { tmp.copy(belly).lerp(top, smooth(-0.12, 0.08, p.getY(i))); c.set([tmp.r, tmp.g, tmp.b], i * 3); }
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g;
+  };
+  // body
+  const pts = []; const Lb = 3.4;
+  for (let i = 0; i <= 30; i++) { const s = i / 30; pts.push(new THREE.Vector2(Math.max(0.42 * Math.pow(Math.sin(Math.PI * Math.pow(s, 1.4)), 0.7 + 0.7 * smooth(0.7, 1, s)), 0.004), (s - 0.5) * Lb)); }
+  const bodyG = new THREE.LatheGeometry(pts, 32); bodyG.rotateX(Math.PI / 2); bodyG.scale(1, 0.85, 1); bodyG.computeVertexNormals();
+  mat.map = sharkSkin(); mat.roughness = 0.42;
+  body.add(new THREE.Mesh(colorize(bodyG), mat));
+  // fins: explicit triangles
+  const fin = verts => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(verts.flat(), 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(verts.length * 2).fill(0.5), 2)); g.computeVertexNormals(); return colorize(g); };
+  body.add(new THREE.Mesh(fin([[0, 0.3, 0.5], [0, 0.3, -0.25], [0, 1.05, -0.35], [0, 0.3, 0.5], [0, 1.05, -0.35], [0, 0.75, 0.05]]), mat));            // dorsal
+  for (const s of [-1, 1]) body.add(new THREE.Mesh(fin([[s * 0.3, -0.16, 0.8], [s * 0.3, -0.16, 0.3], [s * 1.15, -0.5, -0.05]]), mat));     // pectorals
+  body.add(new THREE.Mesh(fin([[0, 0.08, -1.5], [0, -0.04, -1.8], [0, 1.0, -2.3], [0, 0.08, -1.5], [0, 1.0, -2.3], [0, 0.55, -1.75],             // tail upper
+    [0, -0.02, -1.55], [0, 0.03, -1.8], [0, -0.7, -2.05]]), mat));                                                                               // tail lower
+  // eyes
+  const eyeM = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.1, metalness: 0.4 });
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), eyeM); e.position.set(s * 0.25, 0.04, 1.2); body.add(e); }
+  // mouth: inside, upper teeth, hinged lower jaw
+  const gum = new THREE.Mesh(new THREE.SphereGeometry(0.27, 20, 12), new THREE.MeshBasicMaterial({ color: 0x1a0205 })); gum.scale.set(1.05, 0.6, 0.95); gum.position.set(0, -0.2, 1.2); body.add(gum);
+  const toothM = new THREE.MeshStandardMaterial({ color: 0xfffaf0, roughness: 0.3 });
+  const toothG = new THREE.ConeGeometry(0.03, 0.14, 5);
+  for (let i = 0; i < 21; i++) { const a = -1.3 + 2.6 * i / 20, t = new THREE.Mesh(toothG, toothM); t.rotation.x = Math.PI; t.position.set(Math.sin(a) * 0.27, -0.25, 1.17 + Math.cos(a) * 0.27); body.add(t); }
+  const jaw = new THREE.Group(); jaw.position.set(0, -0.22, 0.98); body.add(jaw);
+  const jawMesh = new THREE.Mesh(colorize(new THREE.SphereGeometry(0.3, 22, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(0.85, 0.32, 1.1)), mat);
+  jawMesh.position.set(0, 0, 0.2); jaw.add(jawMesh);
+  for (let i = 0; i < 19; i++) { const a = -1.25 + 2.5 * i / 18, t = new THREE.Mesh(toothG, toothM); t.position.set(Math.sin(a) * 0.26, 0.03, 0.2 + Math.cos(a) * 0.3); jaw.add(t); }
+  grp.visible = false; scene.add(grp);
+  return { grp, body, jaw, u, S, ang: 0, prev: new THREE.Vector3(), p0: new THREE.Vector3(), p1: new THREE.Vector3(), p2: new THREE.Vector3(), dir: new THREE.Vector3(), bite: new THREE.Vector3(), nextBeat: 0 };
+})();
+
+// =====================================================================
+// KRAKEN (tentacles burst out of the seabed around you)
+// =====================================================================
+const kraken = (() => {
+  const grp = new THREE.Group(), arms = [];
+  const geo = new THREE.CylinderGeometry(0.07, 0.85, 16, 18, 100, true); geo.translate(0, 8, 0);
+  for (let k = 0; k < 8; k++) {
+    const u = { uT: { value: 0 }, uRise: { value: -17 }, uCurl: { value: 0.3 }, uPh: { value: rand(0, 6) } };
+    const m = new THREE.MeshStandardMaterial({ color: 0x8a2a45, roughness: 0.35, metalness: 0.15, emissive: 0x12030a });
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, u);
+      sh.vertexShader = 'uniform float uT, uRise, uCurl, uPh; varying float vS; varying float vU;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+        `#include <begin_vertex>
+         float s = position.y / 16.; vS = s; vU = uv.x;
+         transformed.x += sin(uT*0.9 + uPh + s*3.) * s*s*2.0 + uCurl * pow(s, 2.5) * 9.0;
+         transformed.z += cos(uT*0.7 + uPh + s*2.5) * s*s*1.6;
+         transformed.y -= uCurl * pow(s, 3.0) * 5.0;
+         transformed.y += uRise;`);
+      sh.fragmentShader = 'varying float vS; varying float vU;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         vec2 sp = vec2(fract(vS*48.0) - 0.5, (fract(vU*7.0) - 0.5) * 0.9); float side = pow(max(cos((vU - 0.25) * 6.2832), 0.0), 3.0);
+         totalEmissiveRadiance += vec3(1.0, 0.3, 0.6) * smoothstep(0.32, 0.12, length(sp)) * side * 1.3 * smoothstep(0.05, 0.3, vS);`);
+    };
+    const mesh = new THREE.Mesh(geo, m); mesh.frustumCulled = false;
+    const g = new THREE.Group(); g.add(mesh); grp.add(g);
+    arms.push({ g, u, puffed: false });
+  }
+  grp.visible = false; scene.add(grp);
+  return { grp, arms };
+})();
+
+// =====================================================================
+// THE EYE (one last thing)
+// =====================================================================
+const eye = (() => {
+  const u = { uOpen: { value: 0 }, uPupil: { value: 0.1 }, uTime: U.uTime };
+  const m = new THREE.ShaderMaterial({
+    uniforms: u, fog: false,
+    vertexShader: `varying vec3 vN; void main(){ vN = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+    fragmentShader: `uniform float uOpen, uPupil, uTime; varying vec3 vN;
+      float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
+      void main(){
+        float f = vN.z, ang = atan(vN.y, vN.x), r = length(vN.xy);
+        // almond-shaped opening between the lids
+        float open = uOpen * 0.62 * (1.0 - 0.75 * vN.x * vN.x);
+        float lid = smoothstep(open - 0.02, open + 0.02, abs(vN.y));
+        // bloodshot sclera
+        float vein = pow(abs(sin(ang * 23.0 + sin(r * 30.0) * 2.0)), 40.0) * smoothstep(0.9, 0.5, f);
+        vec3 sclera = mix(vec3(0.32,0.22,0.12), vec3(0.06,0.02,0.01), smoothstep(0.2, 0.9, f)) + vec3(0.5,0.02,0.0) * vein;
+        // fibrous iris
+        float fib = 0.55 + 0.25 * sin(ang * 71.0 + h(vec2(floor(ang * 40.0))) * 6.0) + 0.2 * sin(ang * 13.0 + r * 60.0 + uTime * 0.5);
+        vec3 iris = mix(vec3(1.0,0.85,0.25), vec3(0.85,0.18,0.0), smoothstep(0.0, 0.5, r)) * fib;
+        iris *= smoothstep(0.58, 0.48, r) * 0.85 + 0.15;           // dark limbal ring
+        float inIris = smoothstep(0.6, 0.57, r) * step(0.0, f);
+        vec3 c = mix(sclera, iris, inIris);
+        // vertical slit pupil
+        float slitW = uPupil * 0.2 * (1.0 - smoothstep(0.0, 0.55, abs(vN.y)));
+        c = mix(c, vec3(0.0), smoothstep(slitW + 0.015, slitW, abs(vN.x)) * inIris);
+        // wet highlight
+        c += vec3(1.0) * pow(max(0.0, 1.0 - length(vN.xy - vec2(-0.22, 0.25)) * 7.0), 3.0) * 0.8;
+        c = mix(c, vec3(0.015,0.01,0.008), lid);
+        gl_FragColor = vec4(c, 1.); }`,
+  });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(3.4, 96, 48), m);
+  mesh.visible = false; scene.add(mesh);
+  return { mesh, u };
+})();
+
+// =====================================================================
+// FINALE LIGHTS
+// =====================================================================
+const rise = (() => {
+  const N = 2200, pos = new Float32Array(N * 3), seed = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const r = 1.8 + Math.pow(Math.random(), 0.6) * 26, a = rand(0, 6.28); pos.set([Math.cos(a) * r, -Math.random() * 6, Math.sin(a) * r], i * 3); seed[i] = Math.random(); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+  const m = pointsMat(`uniform float uTime, uPx, uRise; attribute float aSeed; varying vec3 vC; varying float vA;
+    void main(){ vec3 p = position; p.y += uRise * (0.9 + aSeed*1.6);
+      p.x += sin(uRise*0.8 + aSeed*30.)*0.5; p.z += cos(uRise*0.7 + aSeed*25.)*0.5;
+      vec4 mv = modelViewMatrix*vec4(p,1.); gl_PointSize = (0.07 + aSeed*0.09) * uPx / -mv.z; gl_Position = projectionMatrix*mv;
+      vA = (p.y > 0. ? 1. : 0.) * smoothstep(0., 1.5, uRise) * (1. - smoothstep(7., 9.5, uRise));
+      vC = mix(vec3(1.0,0.82,0.45), vec3(0.5,0.95,1.0), aSeed); }`, { uRise: { value: 0 } });
+  const p = new THREE.Points(g, m); p.frustumCulled = false; p.visible = false; scene.add(p);
+  return { p, mat: m };
+})();
+
+// =====================================================================
+// TEXT CUES (appear in front of wherever you are looking)
+// =====================================================================
+function textPlane(lines, w, h, sizes, glow = 'rgba(90,230,255,.9)') {
+  const c = document.createElement('canvas'); c.width = 2048; c.height = Math.round(2048 * h / w);
+  const x = c.getContext('2d'); x.textAlign = 'center'; x.textBaseline = 'middle';
+  const total = lines.reduce((s, _, i) => s + (sizes[i] || sizes[0]) * 1.25, 0);
+  let y = c.height / 2 - total / 2 + (sizes[0] * 1.25) / 2;
+  lines.forEach((t, i) => {
+    const s = sizes[i] || sizes[0];
+    x.font = `${i === 0 ? 800 : 500} ${s}px system-ui, -apple-system, Segoe UI, sans-serif`;
+    x.shadowColor = glow; x.shadowBlur = s * 0.35; x.fillStyle = i === 0 ? '#ffffff' : '#bdf6ff';
+    x.fillText(t, c.width / 2, y); y += s * 1.25;
+  });
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0, fog: false }));
+  m.renderOrder = 10; m.visible = false; scene.add(m); return m;
+}
+const RED = 'rgba(255,40,70,.95)';
+const cues = [
+  { m: textPlane(['Look at a jellyfish to light it up', 'Walk around. Thumbstick to swim.'], 4.2, 1.0, [110, 80]), a: 2.5, b: 11, d: 4.3, dy: 0.5 },
+  { m: textPlane(['Listen…', 'something is behind you'], 3.2, 1.0, [130, 100]), a: 11.5, b: 17, d: 4.3, dy: 0.5 },
+  { m: textPlane(['The lights are going out.', 'Follow the little light…'], 3.6, 1.0, [120, 90], RED), a: T.ANG + 0.5, b: T.ANG + 4.5, d: 4.3, dy: 0.5 },
+  { m: textPlane(['Don’t move.'], 3.0, 0.7, [170], RED), a: T.SHARK + 1.2, b: T.SHARK + 4.6, d: 4.3, dy: 0.4 },
+  { m: textPlane(['Look up.'], 3.0, 0.7, [170], RED), a: T.KRAKEN + 3.0, b: T.KRAKEN + 7, d: 4.3, dy: 0.6 },
+  { m: textPlane(['Be felt.', 'This is just a web page. No app store.'], 6, 1.8, [300, 90]), a: T.FINALE + 2, b: T.EYE - 0.3, d: 7, dy: 1.1, f: 1.5 },
+];
+
+// =====================================================================
+// HEAD-LOCKED RETICLE + FADER
+// =====================================================================
+const reticle = new THREE.Group();
+const ringA = new THREE.Mesh(new THREE.RingGeometry(0.010, 0.014, 40), new THREE.MeshBasicMaterial({ color: 0xbff8ff, transparent: true, opacity: 0.7, depthTest: false }));
+const ringB = new THREE.Mesh(new THREE.RingGeometry(0.016, 0.022, 40, 1, 0, 0.001), new THREE.MeshBasicMaterial({ color: 0x7ff3ff, depthTest: false }));
+ringA.renderOrder = ringB.renderOrder = 1000; reticle.add(ringA, ringB); reticle.position.z = -1; camera.add(reticle);
+const fader = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 8), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, transparent: true, opacity: 1, depthTest: false, fog: false }));
+fader.renderOrder = 2000; camera.add(fader);
+let flash = 0;
+
+// ---- diver's torch: in your right hand on Quest, at your chest otherwise. It fails when you need it most.
+const torch = new THREE.SpotLight(0xfff0d6, 0, 28, 0.36, 0.55, 1.3);
+const torchRig = new THREE.Group(); torchRig.add(torch, torch.target); torch.target.position.set(0, 0, -1);
+const beamMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false, uniforms: { uO: { value: 0 } },
+  vertexShader: `varying float vY; varying vec3 vN; varying vec3 vV;
+    void main(){ vY = uv.y; vec4 mv = modelViewMatrix*vec4(position,1.); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
+  fragmentShader: `uniform float uO; varying float vY; varying vec3 vN; varying vec3 vV;
+    void main(){ gl_FragColor = vec4(vec3(1.0,0.95,0.85), uO * pow(abs(dot(vN, vV)), 1.5) * pow(vY, 2.2)); }`,
+});
+const beamG = new THREE.CylinderGeometry(0.03, 2.4, 9, 28, 1, true); beamG.translate(0, -4.5, 0); beamG.rotateX(Math.PI / 2);
+torchRig.add(new THREE.Mesh(beamG, beamMat));
+const flick = p => (Math.sin(Math.floor(performance.now() / 70) * 91.37) * 43758.5453 % 1 + 1) % 1 < p ? 0.04 : 1;
+
+// ---- dive gauge (left wrist on Quest, corner of view otherwise)
+const gauge = (() => {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256; const x = c.getContext('2d');
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.075), new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false, depthTest: false }));
+  m.renderOrder = 1500; return { m, c, x, tex, next: 0 };
+})();
+function drawGauge(depth, o2, bpm, warn) {
+  const { x, c } = gauge, col = warn ? '#ff3b5c' : '#7ff3ff';
+  x.clearRect(0, 0, 512, 256); x.fillStyle = 'rgba(3,12,16,.82)'; x.strokeStyle = col; x.lineWidth = 6;
+  x.beginPath(); x.roundRect(6, 6, 500, 244, 28); x.fill(); x.stroke();
+  x.fillStyle = '#8fb9c2'; x.font = '600 30px system-ui'; x.fillText('DEPTH', 34, 58); x.fillText('O\u2082', 290, 58);
+  x.fillStyle = '#fff'; x.font = '800 70px system-ui'; x.fillText(depth.toFixed(0) + ' m', 30, 132);
+  x.fillStyle = col; x.fillText(Math.max(0, o2).toFixed(0) + '%', 286, 132);
+  x.fillStyle = 'rgba(255,255,255,.15)'; x.fillRect(34, 162, 444, 22); x.fillStyle = col; x.fillRect(34, 162, 444 * Math.max(0, o2) / 100, 22);
+  x.fillStyle = warn ? '#ff3b5c' : '#ff8a9b'; x.font = '700 36px system-ui'; x.fillText('\u2665 ' + bpm.toFixed(0) + ' bpm', 34, 230);
+  if (warn && Math.floor(performance.now() / 400) % 2) { x.fillStyle = '#ff3b5c'; x.fillText('LOW OXYGEN', 270, 230); }
+  gauge.tex.needsUpdate = true;
+}
+function attachGearDefault() {
+  camera.add(torchRig); torchRig.position.set(0.16, -0.25, -0.05); torchRig.rotation.set(-0.12, 0, 0);
+  camera.add(gauge.m); gauge.m.position.set(-0.19, -0.14, -0.38); gauge.m.rotation.set(0, 0.35, 0);
+}
+attachGearDefault();
+let fear = 0.1, o2 = 100, nextBreath = 1, breathIn = true, nextHB = 0, nextCreak = 6, nextBeep = 0;
+const creakObj = new THREE.Object3D(), brushObj = new THREE.Object3D(); scene.add(creakObj, brushObj);
+
+// =====================================================================
+// AUDIO (all synthesized, 3D positioned)
+// =====================================================================
+let ac = null, master, revIn, NB, calmBus, dreadBus;
+const tracked = [];
+function initAudio() {
+  if (ac) { ac.resume(); return; }
+  ac = new (window.AudioContext || window.webkitAudioContext)();
+  master = ac.createGain(); master.gain.value = 0; master.connect(ac.destination);
+  const conv = ac.createConvolver(), len = ac.sampleRate * 4, b = ac.createBuffer(2, len, ac.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6); }
+  conv.buffer = b; revIn = ac.createGain(); const wet = ac.createGain(); wet.gain.value = 0.55; revIn.connect(conv); conv.connect(wet); wet.connect(master);
+  NB = ac.createBuffer(1, ac.sampleRate * 3, ac.sampleRate); const nd = NB.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+  // calm pad
+  calmBus = ac.createGain(); calmBus.gain.value = 1; calmBus.connect(master); calmBus.connect(revIn);
+  [55, 82.41, 110.6, 164.8].forEach((f, i) => {
+    const o = ac.createOscillator(); o.frequency.value = f; const g = ac.createGain(); g.gain.value = 0.05 / (1 + i * 0.4);
+    const l = ac.createOscillator(); l.frequency.value = 0.05 + i * 0.03; const lg = ac.createGain(); lg.gain.value = 0.035 / (1 + i * 0.4);
+    l.connect(lg); lg.connect(g.gain); o.connect(g); g.connect(calmBus); o.start(); l.start();
+  });
+  // dread: detuned tritone cluster + sub rumble, faded in by the timeline
+  dreadBus = ac.createGain(); dreadBus.gain.value = 0; const dl = ac.createBiquadFilter(); dl.type = 'lowpass'; dl.frequency.value = 600;
+  dreadBus.connect(dl); dl.connect(master); dl.connect(revIn);
+  [[41.2, 'sawtooth', .05], [58.3, 'sawtooth', .04], [61.7, 'sawtooth', .03], [87.3, 'triangle', .03], [123.5, 'sine', .02]].forEach(([f, type, v]) => {
+    const o = ac.createOscillator(); o.type = type; o.frequency.value = f; o.detune.value = rand(-12, 12); const g = ac.createGain(); g.gain.value = v;
+    o.connect(g); g.connect(dreadBus); o.start();
+  });
+  const ns = ac.createBufferSource(); ns.buffer = NB; ns.loop = true; const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 380;
+  const ng = ac.createGain(); ng.gain.value = 0.06; ns.connect(lp); lp.connect(ng); ng.connect(master); ns.start();
+}
+function setPannerPos(p, v) { if (p.positionX) { p.positionX.value = v.x; p.positionY.value = v.y; p.positionZ.value = v.z; } else p.setPosition(v.x, v.y, v.z); }
+function spatial(obj, ttl = 6) {
+  const p = ac.createPanner(); p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 4; p.maxDistance = 120; p.rolloffFactor = 0.7;
+  p.connect(master); p.connect(revIn); obj.getWorldPosition(tA); setPannerPos(p, tA); tracked.push({ p, obj, until: ac.currentTime + ttl }); return p;
+}
+function env(g, t, peak, a, d) { g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); }
+function chime(i) {
+  if (!ac) return; const f = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.7, 1318.5][i % 8], t = ac.currentTime;
+  [[f, 'sine', 0.16], [f * 2.01, 'triangle', 0.04]].forEach(([fr, type, v]) => { const o = ac.createOscillator(); o.type = type; o.frequency.value = fr; const g = ac.createGain(); env(g, t, v, 0.01, 2.8); o.connect(g); g.connect(master); g.connect(revIn); o.start(t); o.stop(t + 3); });
+}
+function noiseHit({ dur = 0.4, f = 800, f2 = 0, q = 1, type = 'bandpass', vol = 0.5, at = null, delay = 0 }) {
+  if (!ac) return; const t = ac.currentTime + delay, s = ac.createBufferSource(); s.buffer = NB;
+  const fl = ac.createBiquadFilter(); fl.type = type; fl.Q.value = q; fl.frequency.setValueAtTime(f, t); if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  const g = ac.createGain(); env(g, t, vol, Math.min(0.02, dur / 4), dur);
+  s.connect(fl); fl.connect(g); g.connect(at ? spatial(at, dur + 3) : master); if (!at) g.connect(revIn);
+  s.start(t, rand(0, 2)); s.stop(t + dur + 0.1);
+}
+function thump(freq = 55, vol = 0.6, dur = 0.25, delay = 0) {
+  if (!ac) return; const t = ac.currentTime + delay, o = ac.createOscillator(); o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq * 0.55, t + dur);
+  const g = ac.createGain(); env(g, t, vol, 0.008, dur); o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.1);
+}
+function heartbeat(vol) { thump(52, vol, 0.2); thump(46, vol * 0.75, 0.22, 0.2); }
+function whaleCall(vol) {
+  if (!ac) return; const t = ac.currentTime, out = spatial(whale.grp, 6);
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900; const g = ac.createGain();
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.7); g.gain.linearRampToValueAtTime(vol * 0.8, t + 2.6); g.gain.linearRampToValueAtTime(0, t + 4.2);
+  lp.connect(g); g.connect(out);
+  [1, 1.5, 2.02].forEach((h, k) => {
+    const o = ac.createOscillator(); o.type = k ? 'sine' : 'triangle';
+    o.frequency.setValueAtTime(130 * h, t); o.frequency.linearRampToValueAtTime(250 * h, t + 1.3); o.frequency.linearRampToValueAtTime(95 * h, t + 4);
+    const v = ac.createOscillator(); v.frequency.value = 5.5; const vg = ac.createGain(); vg.gain.value = 5 * h; v.connect(vg); vg.connect(o.frequency);
+    const og = ac.createGain(); og.gain.value = [0.5, 0.25, 0.12][k]; o.connect(og); og.connect(lp); o.start(t); v.start(t); o.stop(t + 4.4); v.stop(t + 4.4);
+  });
+}
+function eerie(dur) { // thin, out-of-tune whistles in the dark
+  if (!ac) return; const t = ac.currentTime;
+  [1046.5, 1053.2, 1480].forEach((f, i) => {
+    const o = ac.createOscillator(); o.frequency.value = f; const g = ac.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.02 - i * 0.004, t + 2.5); g.gain.linearRampToValueAtTime(0, t + dur);
+    const l = ac.createOscillator(); l.frequency.value = 0.3 + i * 0.21; const lg = ac.createGain(); lg.gain.value = 18; l.connect(lg); lg.connect(o.frequency);
+    o.connect(g); g.connect(master); g.connect(revIn); o.start(t); l.start(t); o.stop(t + dur + .1); l.stop(t + dur + .1);
+  });
+}
+function groan(obj, vol) {
+  if (!ac) return; const t = ac.currentTime, out = spatial(obj, 8);
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 6; lp.frequency.setValueAtTime(140, t); lp.frequency.linearRampToValueAtTime(520, t + 2); lp.frequency.linearRampToValueAtTime(110, t + 5);
+  const g = ac.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.8); g.gain.linearRampToValueAtTime(0, t + 5.2);
+  lp.connect(g); g.connect(out);
+  [38, 57.5, 39.2].forEach(f => { const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f, t); o.frequency.linearRampToValueAtTime(f * 0.8, t + 5); o.connect(lp); o.start(t); o.stop(t + 5.4); });
+  noiseHit({ dur: 3, f: 120, type: 'lowpass', vol: vol * 0.8, at: obj });
+}
+function swell() {
+  if (!ac) return; const t = ac.currentTime;
+  [261.63, 329.63, 392, 523.25, 659.25].forEach((f, i) => { const o = ac.createOscillator(); o.frequency.value = f; const g = ac.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.05, t + 2.5 + i * 0.3); g.gain.linearRampToValueAtTime(0, t + 9); o.connect(g); g.connect(master); g.connect(revIn); o.start(t); o.stop(t + 9.5); });
+}
+function stinger() { // the eye opens
+  if (!ac) return; noiseHit({ dur: 1.8, f: 3000, f2: 300, q: 0.6, vol: 0.5 }); thump(36, 1.0, 1.2);
+  const t = ac.currentTime;
+  [110, 155.6, 233.1].forEach(f => { const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; const g = ac.createGain(); env(g, t, 0.06, 0.02, 3.5); o.connect(g); g.connect(master); g.connect(revIn); o.start(t); o.stop(t + 4); });
+}
+function setBus(bus, v) { if (bus) bus.gain.setTargetAtTime(v, ac.currentTime, 0.6); }
+function breath(inhale, dur, vol) { // scuba regulator: hiss in, rumble + bubbles out
+  if (!ac) return; const t = ac.currentTime, s = ac.createBufferSource(); s.buffer = NB;
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = inhale ? 2100 : 600; bp.Q.value = inhale ? 1.1 : 0.7;
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + dur * 0.3); g.gain.linearRampToValueAtTime(vol * 0.75, t + dur * 0.75); g.gain.linearRampToValueAtTime(0.0001, t + dur);
+  s.connect(bp); bp.connect(g); g.connect(master); s.start(t, rand(0, 2)); s.stop(t + dur + 0.05);
+  if (!inhale) for (let i = 0; i < Math.round(dur * 10); i++) {
+    const bt = t + rand(0.05, dur), o = ac.createOscillator(); o.frequency.setValueAtTime(rand(250, 650), bt); o.frequency.exponentialRampToValueAtTime(rand(900, 1500), bt + 0.05);
+    const bg = ac.createGain(); env(bg, bt, 0.03, 0.004, 0.06); o.connect(bg); bg.connect(master); o.start(bt); o.stop(bt + 0.1);
+  }
+}
+function creak() { // the pressure of 800 m of water on something big, somewhere out there
+  if (!ac) return; creakObj.position.copy(head).add(tA.set(rand(-1, 1), rand(-0.2, 0.5), rand(-1, 1)).normalize().multiplyScalar(14));
+  const out = spatial(creakObj, 3), t = ac.currentTime, o = ac.createOscillator(); o.type = 'sawtooth'; const f = rand(55, 105);
+  o.frequency.setValueAtTime(f, t); for (let k = 1; k < 11; k++) o.frequency.linearRampToValueAtTime(f * rand(0.8, 1.3), t + 0.14 * k);
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = rand(220, 480); bp.Q.value = 7;
+  const g = ac.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.35, t + 0.3); g.gain.linearRampToValueAtTime(0, t + 1.6);
+  o.connect(bp); bp.connect(g); g.connect(out); o.start(t); o.stop(t + 1.7);
+}
+function slither(obj) { noiseHit({ dur: 1.3, f: 500, f2: 140, q: 1.4, vol: 0.9, at: obj }); noiseHit({ dur: 0.6, f: 1800, f2: 600, q: 2, vol: 0.4, at: obj, delay: 0.3 }); }
+function beep() { if (!ac) return; const t = ac.currentTime; [0, 0.16].forEach(d => { const o = ac.createOscillator(); o.frequency.value = 1320; const g = ac.createGain(); env(g, t + d, 0.06, 0.005, 0.1); o.connect(g); g.connect(master); o.start(t + d); o.stop(t + d + 0.15); }); }
+function click() { noiseHit({ dur: 0.05, f: 3500, type: 'highpass', vol: 0.5 }); }
+
+// rumble on Quest controllers (and phone vibration)
+function buzz(intensity, ms) {
+  const s = renderer.xr.getSession();
+  if (s) for (const src of s.inputSources) {
+    const gp = src.gamepad; if (!gp) continue;
+    const h = gp.hapticActuators && gp.hapticActuators[0];
+    if (h && h.pulse) h.pulse(intensity, ms);
+    else if (gp.vibrationActuator && gp.vibrationActuator.playEffect) gp.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: intensity, weakMagnitude: intensity }).catch(() => {});
+  }
+  else if (navigator.vibrate) navigator.vibrate(ms);
+}
+
+// =====================================================================
+// STATE / RESTART
+// =====================================================================
+let running = false, t0 = 0, fired = {}, dim = 1, shownScene = '';
+let skip = parseFloat(new URLSearchParams(location.search).get('t')) || 0; // ?t=52 jumps ahead (rehearsal)
+const HOLD = new URLSearchParams(location.search).has('hold') ? skip : null; // ?t=58&hold freezes time (testing)
+const once = (k, fn) => { if (!fired[k]) { fired[k] = 1; fn(); } };
+function restart(at = 0) {
+  t0 = performance.now() / 1000 - (skip || at); skip = 0; fired = {}; litCount = 0;
+  jellies.forEach(j => { j.lit = false; j.target = 0; j.glow = 0; });
+  cues.forEach(c => { c.placed = false; });
+  whale.grp.visible = angler.grp.visible = shark.grp.visible = kraken.grp.visible = eye.mesh.visible = rise.p.visible = false;
+  lureLight.intensity = 0; flash = 0; fear = 0.1; o2 = 100; nextBreath = (skip || at) + 1; breathIn = true; nextHB = 0; nextCreak = 6;
+}
+
+// =====================================================================
+// INPUT
+// =====================================================================
+const raycaster = new THREE.Raycaster();
+let dwell = 0, dwellTarget = -1;
+function hitFrom(origin, dir) { raycaster.set(origin, dir); raycaster.far = 30; const h = raycaster.intersectObjects(hitMeshes, false)[0]; return h ? h.object.userData.jelly : -1; }
+
+// Quest controllers: point + trigger lights a jellyfish
+const tM = new THREE.Matrix4();
+[0, 1].forEach(i => {
+  const c = renderer.xr.getController(i);
+  c.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -5)]), new THREE.LineBasicMaterial({ color: 0x7ff3ff, transparent: true, opacity: 0.35 })));
+  c.addEventListener('selectstart', () => { tM.identity().extractRotation(c.matrixWorld); c.getWorldPosition(tA); tB.set(0, 0, -1).applyMatrix4(tM); const j = hitFrom(tA, tB); if (j >= 0) ignite(j); });
+  c.addEventListener('connected', e => {
+    if (e.data.handedness === 'right') { c.add(torchRig); torchRig.position.set(0, 0, -0.05); torchRig.rotation.set(0, 0, 0); }
+    if (e.data.handedness === 'left') { c.add(gauge.m); gauge.m.position.set(0, 0.035, 0.07); gauge.m.rotation.set(-1.15, 0, 0); }
+  });
+  rig.add(c);
+});
+import('three/addons/webxr/XRControllerModelFactory.js').then(({ XRControllerModelFactory }) => {
+  const f = new XRControllerModelFactory();
+  [0, 1].forEach(i => { const g = renderer.xr.getControllerGrip(i); g.add(f.createControllerModel(g)); rig.add(g); });
+}).catch(() => {});
+
+// laptop: drag to look, click jellyfish, WASD to swim
+let yaw = 0, pitch = 0, dragging = false, moved = 0, lx = 0, ly = 0;
+const el = renderer.domElement, keys = {};
+el.addEventListener('pointerdown', e => { dragging = true; moved = 0; lx = e.clientX; ly = e.clientY; el.setPointerCapture(e.pointerId); });
+el.addEventListener('pointermove', e => {
+  if (!dragging) return; const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
+  yaw += dx * 0.004; if (!gyro) pitch = THREE.MathUtils.clamp(pitch + dy * 0.004, -1.3, 1.3);
+});
+el.addEventListener('pointerup', e => {
+  dragging = false; if (moved >= 8) return;
+  raycaster.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera);
+  const h = raycaster.intersectObjects(hitMeshes, false)[0]; if (h) ignite(h.object.userData.jelly);
+});
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.key === 'r' || e.key === 'R') restart();
+  if (e.key === 'f' || e.key === 'F') document.documentElement.requestFullscreen?.();
+  const n = parseInt(e.key, 10); if (n >= 1 && n <= SCENES.length && running) restart(SCENES[n - 1][1]);
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+
+// phone: gyro + hold-to-swim button
+let gyro = null, alpha0 = null, swimming = false;
+const zee = new THREE.Vector3(0, 0, 1), q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)), eul = new THREE.Euler(), q0 = new THREE.Quaternion(), qYaw = new THREE.Quaternion();
+addEventListener('deviceorientation', e => {
+  if (e.alpha == null) return; if (alpha0 == null) alpha0 = e.alpha;
+  gyro = { a: THREE.MathUtils.degToRad(e.alpha - alpha0), b: THREE.MathUtils.degToRad(e.beta), g: THREE.MathUtils.degToRad(e.gamma) };
+});
+function applyGyro() {
+  const orient = THREE.MathUtils.degToRad((screen.orientation && screen.orientation.angle) || window.orientation || 0);
+  eul.set(gyro.b, gyro.a, -gyro.g, 'YXZ');
+  camera.quaternion.setFromEuler(eul).multiply(q1).multiply(q0.setFromAxisAngle(zee, -orient)).premultiply(qYaw.setFromAxisAngle(UP, -yaw));
+}
+const swimBtn = document.getElementById('swim');
+swimBtn.addEventListener('pointerdown', e => { e.preventDefault(); swimming = true; swimBtn.classList.add('on'); });
+['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => swimBtn.addEventListener(ev, () => { swimming = false; swimBtn.classList.remove('on'); }));
+
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); updatePx(); });
+
+// =====================================================================
+// START / VR BUTTONS (incl. the rectangle in the corner)
+// =====================================================================
+const intro = document.getElementById('intro'), vrBtn = document.getElementById('vrBtn'), startBtn = document.getElementById('startBtn'), vrCorner = document.getElementById('vrCorner');
+function begin() { intro.classList.add('hide'); initAudio(); running = true; restart(); if (!renderer.xr.isPresenting && matchMedia('(pointer: coarse)').matches) swimBtn.hidden = false; }
+startBtn.onclick = async () => {
+  try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch (_) {}
+  begin();
+};
+async function enterVR() {
+  if (renderer.xr.isPresenting) { renderer.xr.getSession().end(); return; }
+  const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] });
+  await renderer.xr.setSession(session);
+  camera.position.set(0, 0, 0); camera.rotation.set(0, 0, 0); rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0);
+  swimBtn.hidden = true; vrCorner.textContent = 'EXIT VR'; begin();
+  session.addEventListener('end', () => { attachGearDefault(); camera.position.set(0, 1.4, 0); updatePx(); vrCorner.textContent = 'ENTER VR'; intro.classList.remove('hide'); running = false; });
+}
+vrBtn.onclick = enterVR; vrCorner.onclick = enterVR;
+if (!window.isSecureContext) vrCorner.textContent = 'WEBXR NEEDS HTTPS';
+else if (!navigator.xr) vrCorner.textContent = 'VR NOT SUPPORTED';
+else navigator.xr.isSessionSupported('immersive-vr').then(ok => {
+  if (ok) { vrCorner.disabled = false; vrCorner.textContent = 'ENTER VR'; vrBtn.hidden = false; }
+  else vrCorner.textContent = 'VR NOT SUPPORTED';
+}).catch(() => { vrCorner.textContent = 'VR NOT SUPPORTED'; });
+
+// pre-compile every shader so nothing stutters on the Quest when a creature first appears
+[whale.grp, angler.grp, shark.grp, kraken.grp, eye.mesh, rise.p].forEach(o => { o.visible = true; });
+renderer.compile(scene, camera);
+[whale.grp, angler.grp, shark.grp, kraken.grp, eye.mesh, rise.p].forEach(o => { o.visible = false; });
+
+// =====================================================================
+// FRAME LOOP
+// =====================================================================
+const hud = document.getElementById('hud'), clock = new THREE.Clock(), camQ = new THREE.Quaternion();
+let snapReady = true;
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1), now = performance.now() / 1000;
+  U.uTime.value = now;
+  let t = running ? now - t0 : 0;
+  if (running && HOLD !== null) t = HOLD;
+  if (running && t > T.LOOP) { restart(); t = 0; }
+  const xr = renderer.xr.isPresenting;
+
+  // ---- look (non-XR)
+  if (!xr) { if (gyro) applyGyro(); else camera.rotation.set(pitch, -yaw, 0); }
+  else { const c0 = renderer.xr.getCamera().cameras[0]; if (c0 && c0.viewport && c0.viewport.w) U.uPx.value = c0.viewport.w * 0.5 * c0.projectionMatrix.elements[5]; }
+
+  camera.getWorldPosition(head); camera.getWorldDirection(fwd); camera.getWorldQuaternion(camQ);
+  fwdFlat.set(fwd.x, 0, fwd.z); if (fwdFlat.lengthSq() < 1e-4) fwdFlat.set(0, 0, -1); fwdFlat.normalize();
+  rightFlat.set(-fwdFlat.z, 0, fwdFlat.x);
+
+  // ---- locomotion: Quest thumbsticks, WASD, phone swim button (real walking just works)
+  let mx = 0, mz = 0;
+  if (xr) {
+    for (const src of renderer.xr.getSession().inputSources) {
+      const gp = src.gamepad; if (!gp || gp.axes.length < 4) continue;
+      const ax = gp.axes[2], ay = gp.axes[3];
+      if (src.handedness === 'left') { if (Math.abs(ax) > 0.15) mx += ax; if (Math.abs(ay) > 0.15) mz -= ay; }
+      if (src.handedness === 'right') {
+        if (Math.abs(ax) > 0.7 && snapReady) { // snap turn 45° around your head
+          const ang = -Math.sign(ax) * Math.PI / 4;
+          rig.position.sub(head).applyAxisAngle(UP, ang).add(head); rig.rotation.y += ang; snapReady = false;
+        } else if (Math.abs(ax) < 0.3) snapReady = true;
+      }
+    }
+  } else {
+    if (keys.KeyW || keys.ArrowUp) mz += 1; if (keys.KeyS || keys.ArrowDown) mz -= 1;
+    if (keys.KeyD || keys.ArrowRight) mx += 1; if (keys.KeyA || keys.ArrowLeft) mx -= 1;
+    if (swimming) mz += 1;
+  }
+  if (running && (mx || mz)) {
+    const speed = 1.8 * dt;
+    rig.position.addScaledVector(fwdFlat, mz * speed).addScaledVector(rightFlat, mx * speed);
+  }
+  // stay inside the arena
+  const hd = Math.hypot(head.x, head.z); if (hd > 26) { rig.position.x -= head.x * (1 - 26 / hd); rig.position.z -= head.z * (1 - 26 / hd); }
+  snow.position.set(head.x, 0, head.z);
+
+  // ---- mood: darkness + music
+  let dimT = 1, dread = 0;
+  if (t > T.ANG + 0.3 && t < T.ANG + 10) { dimT = 0.05; dread = 0.8; }
+  else if (t >= T.SHARK && t < T.SHARK_END) { dimT = 0.55; dread = 0.9; }
+  else if (t >= T.KRAKEN && t < T.KRAKEN_END - 1) { dimT = 0.35; dread = 1; }
+  else if (t >= T.EYE) { dimT = 0.0; dread = 1; }
+  dim += (dimT - dim) * Math.min(dt * (dimT < dim ? 1.2 : 0.8), 1);
+  U.uDim.value = dim; hemi.intensity = 1.1 * dim; sun.intensity = 1.4 * dim; rayMat.uniforms.uO.value = 0.11 * dim;
+  scene.background.copy(BG_DARK).lerp(BG, dim); scene.fog.color.copy(BG_DARK).lerp(FOG, dim);
+  if (ac && running) { setBus(calmBus, 1 - Math.min(dread * 1.2, 1)); setBus(dreadBus, dread); }
+
+  // ---- fear drives breathing, heart rate, oxygen use
+  const fearT = t < T.ANG ? 0.1 : t < T.ANG_END ? 0.7 : t < T.SHARK_END ? 0.95 : t < T.KRAKEN_END ? 1 : t < T.EYE ? 0.35 : 1;
+  fear += (fearT - fear) * Math.min(dt * 0.8, 1);
+  const holding = t > T.SHARK + 1.2 && t < T.SHARK + 6.9; // you hold your breath while it circles
+  if (running && ac) {
+    if (holding) nextBreath = Math.max(nextBreath, t + 0.1);
+    else if (t >= nextBreath) {
+      const period = 4.8 - 3.0 * fear;
+      if (breathIn) { breath(true, period * 0.36, 0.09 + 0.12 * fear); nextBreath = t + period * 0.42; }
+      else {
+        breath(false, period * 0.5, 0.08 + 0.1 * fear); nextBreath = t + period * 0.58;
+        tA.copy(head).addScaledVector(fwd, 0.35).addScaledVector(UP, -0.18); spawnBurst(tA, 0xd8f4ff, 26, 0.12, 0.022, 2.4, 1.2);
+      }
+      breathIn = !breathIn;
+    }
+    const sharkBeats = t > T.SHARK && t < T.SHARK + 6.9;
+    if (fear > 0.55 && !sharkBeats && t >= nextHB) { heartbeat(0.3 * fear); nextHB = t + 1.05 - 0.5 * fear; }
+    if (dread > 0.5 && t >= nextCreak) { creak(); nextCreak = t + rand(3.5, 7); }
+    o2 -= dt * (0.3 + 0.95 * fear);
+    if (o2 < 30 && t >= nextBeep && t < T.FADE) { beep(); nextBeep = t + 1.2; }
+  }
+
+  // ---- torch: dies in the dark, stutters near the kraken, cuts out for the eye
+  let tl = 1;
+  if (t > T.ANG + 0.2 && t < T.ANG + 2.6) tl = flick(0.6);
+  else if (t >= T.ANG + 2.6 && t < T.ANG_END - 0.6) { tl = 0; once('torchDead', click); }
+  else if (t >= T.ANG_END - 0.6 && t < T.ANG_END + 0.8) tl = flick(0.45);
+  else if (t >= T.KRAKEN + 4 && t < T.KRAKEN + 9) tl = flick(0.22);
+  else if (t >= T.EYE - 0.4 && t < T.EYE + 0.5) tl = flick(0.7);
+  else if (t >= T.EYE + 0.5) { tl = 0; once('torchDead2', click); }
+  if (!running) tl = 0;
+  torch.intensity = 28 * tl; beamMat.uniforms.uO.value = 0.05 * tl * (1.2 - 0.6 * dim);
+
+  // ---- dive gauge
+  if (running && now > gauge.next) { gauge.next = now + 0.2; drawGauge(812 + Math.sin(now * 0.3) * 1.5 + (head.y - 1.4) * -1, o2, 72 + fear * 85 + Math.sin(now * 3) * 3, o2 < 30); }
+  gauge.m.visible = running;
+
+  // ---- fade in/out + red flash
+  const vis = running ? smooth(0, 2.5, t) * (1 - smooth(T.FADE, T.LOOP - 0.3, t)) : 0;
+  flash = Math.max(0, flash - dt * 2.2);
+  fader.material.color.setRGB(flash * 0.6, 0, 0);
+  fader.material.opacity = Math.max(1 - vis, flash * 0.55);
+  fader.visible = fader.material.opacity > 0.001;
+  if (ac && running) master.gain.setTargetAtTime(0.9 * Math.max(vis, t > T.EYE ? 1 - smooth(T.LOOP - 1.5, T.LOOP, t) : 0), ac.currentTime, 0.3);
+
+  // ---- ambient motion
+  kelp.forEach(k => { const { h, n, ph } = k.userData, p = k.geometry.attributes.position;
+    for (let i = 0; i < n; i++) { const s = i / (n - 1); p.setXYZ(i, Math.sin(now * 0.6 + ph + s * 2) * s * s * 0.9, s * h, Math.cos(now * 0.5 + ph + s * 1.7) * s * s * 0.6); }
+    p.needsUpdate = true; k.material.opacity = 0.15 + 0.35 * dim; });
+  rays.forEach(r => { r.rotation.x = r.userData.rx + Math.sin(now * 0.2 + r.userData.ph) * 0.04; r.rotation.z = r.userData.rz + Math.cos(now * 0.17 + r.userData.ph) * 0.04; });
+
+  // ---- jellyfish
+  jellies.forEach(j => {
+    j.group.visible = !(t > T.EYE + 0.5);
+    const pulse = Math.sin(now * 2.1 + j.ph);
+    j.group.position.y = j.base.y + Math.sin(now * 0.45 + j.ph) * 0.25; j.group.rotation.y += dt * 0.15;
+    j.bell.scale.set(j.size * (1 + pulse * 0.07), j.size * (1 - pulse * 0.1), j.size * (1 + pulse * 0.07));
+    j.glow += (j.target - j.glow) * Math.min(dt * 3, 1);
+    const g = (j.glow + (j.lit ? 0.25 * Math.max(pulse, 0) : 0)) * (0.1 + 0.9 * Math.max(dim, 0.12));
+    j.bellMat.uniforms.uGlow.value = g; j.core.material.opacity = 0.2 + g * 0.75; j.core.scale.setScalar(j.size * (2 + g * 2.5));
+    j.tentacles.forEach(l => { const { ang, len, n, ph } = l.userData, p = l.geometry.attributes.position, r0 = j.size * 0.8;
+      for (let k = 0; k < n; k++) { const s = k / (n - 1), sw = Math.sin(now * 1.6 + ph - s * 4) * 0.12 * s;
+        p.setXYZ(k, Math.cos(ang) * r0 * (1 - s * 0.5) + sw, -s * len, Math.sin(ang) * r0 * (1 - s * 0.5) + Math.cos(now * 1.3 + ph - s * 3) * 0.1 * s); }
+      p.needsUpdate = true; l.material.opacity = 0.2 + g * 0.5; });
+  });
+
+  // ---- bursts
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    const b = bursts[i]; b.age += dt; const p = b.p.geometry.attributes.position;
+    for (let k = 0; k < b.vel.length; k++) { const v = b.vel[k]; p.setXYZ(k, v.x * b.age, v.y * b.age, v.z * b.age); }
+    p.needsUpdate = true; b.p.material.opacity = Math.max(0, 1 - b.age / b.life);
+    if (b.age > b.life) { scene.remove(b.p); b.p.geometry.dispose(); b.p.material.dispose(); bursts.splice(i, 1); }
+  }
+
+  // ---- gaze dwell (calm part only)
+  if (running && t < T.ANG) {
+    const j = hitFrom(head, fwd);
+    if (j >= 0 && !jellies[j].lit) { if (j !== dwellTarget) { dwellTarget = j; dwell = 0; } dwell += dt; if (dwell > 0.6) { ignite(j); dwell = 0; } }
+    else { dwellTarget = -1; dwell = Math.max(0, dwell - dt * 2); }
+  } else dwell = 0;
+  const arc = Math.round((dwell / 0.6) * 24);
+  if (arc !== ringB.userData.arc) { ringB.userData.arc = arc; ringB.geometry.dispose(); ringB.geometry = new THREE.RingGeometry(0.016, 0.022, 40, 1, Math.PI / 2, Math.max(0.001, (arc / 24) * Math.PI * 2)); }
+  reticle.visible = running && t < T.ANG;
+
+  // ---- fish school: swirls around you, scatters when the shark comes
+  schoolC.lerp(tA.set(head.x, 0, head.z), Math.min(dt * 0.6, 1));
+  const spreadT = ((t > T.ANG + 0.5 && t < T.ANG + 10) || (t > T.SHARK + 3.2 && t < T.FINALE)) ? 6 : 1, scaleT = (t < 5 || (t > T.ANG + 1.5 && t < T.ANG + 10.5) || (t > T.SHARK + 5 && t < T.FINALE + 1) || t > T.EYE) ? 0 : 1;
+  schoolSpread += (spreadT - schoolSpread) * Math.min(dt * (spreadT > schoolSpread ? 2.5 : 0.8), 1);
+  schoolScale += (scaleT - schoolScale) * Math.min(dt * 1.5, 1);
+  fish.visible = schoolScale > 0.01;
+  if (fish.visible) {
+    for (let i = 0; i < FN; i++) {
+      const f = F[i]; f.th += f.sp * dt * (1 + (schoolSpread - 1) * 0.5);
+      const r = f.r * schoolSpread, x = schoolC.x + Math.cos(f.th) * r, z = schoolC.z + Math.sin(f.th) * r, y = f.h + Math.sin(now * 0.9 + f.ph) * 0.35 + (schoolSpread - 1) * 0.6;
+      dummy.position.set(x, y, z); dummy.lookAt(x - Math.sin(f.th), y, z + Math.cos(f.th)); dummy.scale.setScalar(schoolScale); dummy.updateMatrix(); fish.setMatrixAt(i, dummy.matrix);
+    }
+    fish.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---- mantas
+  mantas.forEach(m => {
+    m.u.uT.value = now + m.ph; m.a += m.sp * dt;
+    const x = schoolC.x + Math.cos(m.a) * m.r, z = schoolC.z + Math.sin(m.a) * m.r, y = m.y + Math.sin(now * 0.3 + m.ph) * 0.6;
+    m.grp.position.set(x, y, z); const s = Math.sign(m.sp);
+    m.grp.lookAt(x - Math.sin(m.a) * s, y, z + Math.cos(m.a) * s); m.grp.rotateZ(-0.25 * s);
+    m.grp.visible = t < T.KRAKEN || t > T.FINALE + 2;
+  });
+
+  // =================== SCENES ===================
+  // whale (awe)
+  if (running && t > T.WHALE_CALL - 0.2) once('whalePath', () => { placeWhalePath(); whale.grp.position.copy(WP[0]); });
+  if (running && t > T.WHALE_CALL) once('call1', () => whaleCall(0.6));
+  if (running && t > 25) once('call2', () => whaleCall(0.9));
+  const wp = (t - T.WHALE_IN) / (T.WHALE_OUT - T.WHALE_IN);
+  whale.grp.visible = running && wp > 0 && wp < 1;
+  if (whale.grp.visible) {
+    bez(whale.grp.position, WP, wp); bezTan(tB, WP, wp);
+    whale.grp.lookAt(tB.add(whale.grp.position)); whale.grp.rotateZ(Math.sin(now * 0.5) * 0.06);
+    whale.mat.uniforms.uAlpha.value = smooth(0, 0.12, wp) * (1 - smooth(0.88, 1, wp));
+  }
+
+  // anglerfish (dread)
+  const at = t - T.ANG;
+  angler.grp.visible = running && at > 0 && at < 12;
+  if (angler.grp.visible) {
+    once('angIn', () => { angler.dir.copy(fwdFlat); angler.anchor.set(head.x, head.y + 0.15, head.z); eerie(10); thump(40, 0.6, 1.5); });
+    // body creeps from 10 m to 3.6 m (lure hangs ~2.8 m in front of it), then sinks back into the dark
+    const dist = 10 - 6.4 * smooth(2.5, 7.5, at) + 12 * smooth(9, 12, at);
+    angler.grp.position.copy(angler.anchor).addScaledVector(angler.dir, dist).add(tC.set(Math.sin(now * 0.9) * 0.2, Math.sin(now * 1.3) * 0.12 - 0.35, 0));
+    angler.grp.lookAt(head.x, angler.grp.position.y, head.z);
+    angler.bulb.getWorldPosition(lureLight.position);
+    const reveal = at > 5.8;
+    angler.upper.visible = angler.lower.visible = reveal;
+    if (reveal) once('angReveal', () => { noiseHit({ dur: 0.9, f: 4000, f2: 500, q: 0.5, vol: 0.55 }); thump(42, 0.9, 0.6); buzz(0.5, 200); });
+    lureLight.intensity = (reveal ? 7 : 0.5) * smooth(0.5, 2, at) * (1 - smooth(9.5, 11.5, at)) * (0.85 + 0.15 * Math.sin(now * 7));
+    const open = smooth(6, 7.6, at) * (1 - smooth(8.3, 8.42, at));
+    angler.upper.position.y = 0.22 * open; angler.lower.position.y = -0.3 * open; angler.mouth.scale.y = 0.35 + 0.9 * open;
+    if (at > 8.4) once('angSnap', () => { noiseHit({ dur: 0.18, f: 2600, type: 'highpass', vol: 0.8 }); thump(90, 0.7, 0.2); buzz(0.7, 160); flash = 0.6; });
+  } else lureLight.intensity = 0;
+
+  // shark (jump scare)
+  const st = t - T.SHARK;
+  shark.grp.visible = running && st > 0 && st < 10;
+  if (shark.grp.visible) {
+    const P = shark.grp.position;
+    once('sharkIn', () => { shark.ang = Math.atan2(-fwdFlat.z, -fwdFlat.x); shark.nextBeat = st; P.set(head.x + Math.cos(shark.ang) * 20, head.y - 0.3, head.z + Math.sin(shark.ang) * 20); shark.prev.copy(P); });
+    shark.prev.copy(P);
+    const sharkTurn = () => { shark.dir.copy(fwdFlat); shark.p0.copy(P); shark.p2.copy(head).addScaledVector(fwdFlat, 10); shark.p2.y = head.y - 0.1;
+      shark.p1.copy(shark.p0).lerp(shark.p2, 0.5).addScaledVector(tB.subVectors(shark.p0, head).setY(0).normalize(), 6); };
+    if (st >= 5.6) once('sharkTurn', sharkTurn); // also when jumping straight to the charge
+    let swimSpeed = 7;
+    if (st < 4) { // circling, closing in
+      shark.ang += dt * 0.5; const r = 20 - 13 * smooth(0, 4, st);
+      P.set(head.x + Math.cos(shark.ang) * r, head.y - 0.3, head.z + Math.sin(shark.ang) * r);
+    } else if (st < 5.6) { // swings out in front of you
+      once('sharkTurn', sharkTurn);
+      const u = smooth(4, 5.6, st), k = 1 - u;
+      P.set(0, 0, 0).addScaledVector(shark.p0, k * k).addScaledVector(shark.p1, 2 * k * u).addScaledVector(shark.p2, u * u);
+    } else if (st < 6.9) { // CHARGE
+      once('sharkCharge', () => noiseHit({ dur: 1.4, f: 250, f2: 1800, q: 0.8, vol: 0.7, at: shark.grp }));
+      const u = (st - 5.6) / 1.3, e = u * u;
+      tB.copy(head).addScaledVector(shark.dir, 2.8); // jaws end up ~0.6 m from your face tB.y = head.y + 0.25;
+      P.copy(shark.p2).lerp(tB, e); swimSpeed = 16;
+    } else { // bite, then over your shoulder
+      once('bite', () => {
+        shark.bite.copy(P); flash = 1; buzz(1.0, 350); breath(true, 0.45, 0.45); nextBreath = t + 0.7; breathIn = false; o2 -= 6;
+        noiseHit({ dur: 0.35, f: 900, q: 0.7, vol: 1.0 }); thump(48, 1.0, 0.4);
+        tA.copy(head).addScaledVector(shark.dir, 0.5); spawnBurst(tA, 0xdff6ff, 160, 1.4, 0.05, 2.2, 1.2);
+      });
+      const u = smooth(6.9, 9.6, st);
+      tB.copy(head).addScaledVector(shark.dir, -10).add(tC.set(0, 4.5, 0));
+      P.copy(shark.bite).lerp(tB, u); P.y += Math.sin(u * Math.PI) * 1.2; swimSpeed = 10;
+    }
+    tB.subVectors(P, shark.prev);
+    if (st > 5.6 && st < 6.95) shark.grp.lookAt(head); else if (tB.lengthSq() > 1e-6) shark.grp.lookAt(tC.copy(P).add(tB));
+    shark.u.uSwim.value += dt * swimSpeed; shark.u.uAmp.value = st > 5.6 && st < 6.95 ? 0.12 : 0.25;
+    const open = smooth(6.0, 6.6, st) * (1 - smooth(6.82, 6.92, st));
+    shark.jaw.rotation.x = open * 0.95; shark.body.rotation.x = -open * 0.2;
+    if (st < 6.9 && st >= shark.nextBeat) { heartbeat(0.45 + st * 0.08); shark.nextBeat = st + Math.max(0.32, 0.95 - st * 0.11); }
+  }
+
+  // kraken (terror)
+  const kt = t - T.KRAKEN;
+  kraken.grp.visible = running && kt > 0 && kt < 13;
+  if (kraken.grp.visible) {
+    once('krIn', () => {
+      const back = Math.atan2(-fwdFlat.z, -fwdFlat.x);
+      kraken.arms.forEach((a, k) => {
+        const ang = k === 0 ? back : back + (k / 8) * Math.PI * 2 + rand(-0.2, 0.2), r = k === 0 ? 5.5 : rand(7, 11);
+        a.g.position.set(head.x + Math.cos(ang) * r, 0, head.z + Math.sin(ang) * r);
+        a.g.rotation.y = Math.atan2(Math.sin(ang), -Math.cos(ang)); // local +x points at you
+        a.delay = k === 0 ? 1.2 : 0.2 + k * 0.35; a.puffed = false; a.u.uRise.value = -17;
+      });
+      thump(30, 0.9, 2.5); noiseHit({ dur: 3.5, f: 90, type: 'lowpass', vol: 0.9 }); buzz(0.5, 800);
+    });
+    kraken.arms.forEach((a, k) => {
+      a.u.uT.value = now;
+      const up = smooth(a.delay, a.delay + 2.6, kt), down = smooth(10, 12.8, kt);
+      a.u.uRise.value = -17 + 17 * up - 17 * down;
+      a.u.uCurl.value = k === 0 ? 0.15 + 0.85 * smooth(2.5, 6.5, kt) * (1 - smooth(9, 11, kt)) : 0.3 + 0.15 * Math.sin(now * 0.7 + k);
+      if (!a.puffed && kt > a.delay) { a.puffed = true; a.g.getWorldPosition(tA); tA.y = 0.3; spawnBurst(tA, 0x7fb3a3, 140, 2.6, 0.12, 2.4, 1.0); }
+    });
+    if (kt > 1.4) once('groan1', () => { groan(kraken.arms[0].g, 1.0); buzz(0.6, 600); });
+    if (kt > 6.5) once('groan2', () => groan(kraken.arms[3].g, 0.8));
+    if (kt > 8.6) once('brush', () => { brushObj.position.copy(head).addScaledVector(fwdFlat, -0.7).addScaledVector(rightFlat, 0.35); slither(brushObj); buzz(0.9, 700); });
+  }
+
+  // finale (relief)
+  if (running && t > T.FINALE && t < T.EYE) {
+    once('finale', () => { jellies.forEach((j, i) => setTimeout(() => ignite(i, true), i * 110)); swell(); rise.p.position.set(head.x, 0, head.z); });
+    rise.p.visible = true; rise.mat.uniforms.uRise.value = t - T.FINALE;
+  } else rise.p.visible = false;
+
+  // the eye (one last scare)
+  const et = t - T.EYE;
+  eye.mesh.visible = running && et > 0;
+  if (eye.mesh.visible) {
+    once('eyeIn', () => { eye.mesh.position.copy(head).addScaledVector(fwdFlat, 10); eye.mesh.position.y = head.y + 1.3; jellies.forEach(j => { j.target = 0; }); });
+    eye.mesh.lookAt(head);
+    if (et > 1.2) once('eyeOpen', () => { stinger(); buzz(0.8, 500); });
+    eye.u.uOpen.value = smooth(1.2, 1.6, et) * (1 - smooth(4.2, 4.35, et));
+    eye.u.uPupil.value = 0.35 - 0.25 * smooth(1.8, 2.6, et); // pupil snaps to a slit
+  }
+
+  // ---- text cues
+  cues.forEach(c => {
+    const o = running ? win(t, c.a, c.b, c.f || 0.8) : 0;
+    if (o > 0 && !c.placed) { c.placed = true; c.m.position.copy(head).addScaledVector(fwdFlat, c.d); c.m.position.y = head.y + c.dy; c.m.lookAt(head.x, c.m.position.y, head.z); }
+    c.m.material.opacity = o; c.m.visible = o > 0.001;
+  });
+
+  // ---- 3D audio listener
+  if (ac) {
+    const L = ac.listener; tB.set(0, 1, 0).applyQuaternion(camQ);
+    if (L.positionX) { L.positionX.value = head.x; L.positionY.value = head.y; L.positionZ.value = head.z; L.forwardX.value = fwd.x; L.forwardY.value = fwd.y; L.forwardZ.value = fwd.z; L.upX.value = tB.x; L.upY.value = tB.y; L.upZ.value = tB.z; }
+    else { L.setPosition(head.x, head.y, head.z); L.setOrientation(fwd.x, fwd.y, fwd.z, tB.x, tB.y, tB.z); }
+    for (let i = tracked.length - 1; i >= 0; i--) { const s = tracked[i]; if (ac.currentTime > s.until) { tracked.splice(i, 1); continue; } s.obj.getWorldPosition(tA); setPannerPos(s.p, tA); }
+  }
+
+  if (!xr) {
+    const sc = SCENES.filter(s => t >= s[1]).pop();
+    hud.textContent = running ? `${t.toFixed(0)}s / ${T.LOOP}s · ${sc ? sc[0] : ''} · lit ${litCount}/${JN} · 1–7 jump to scene · R restart · F fullscreen` : '';
+  }
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
