@@ -1,6 +1,6 @@
 # Deep Light
 
-A 94-second deep-sea horror dive in WebXR. It runs in the Meta Quest browser, on phones and on laptops, from a single HTML file with no build step.
+A deep-sea horror dive (about 100 seconds, then credits) in WebXR. It runs in the Meta Quest browser, on phones and on laptops, from a single HTML file with no build step.
 
 You are a diver, 812 metres down. It starts with glowing jellyfish and a whale made of light. Then your torch fails, and things come out of the dark: an anglerfish, a shark that goes for a bite, a kraken, and the eye.
 
@@ -16,7 +16,7 @@ You are a diver, 812 metres down. It starts with glowing jellyfish and a whale m
 | Laptop | drag | WASD / arrow keys | click a jellyfish |
 
 ## Rehearsal shortcuts (laptop)
-- Keys **1–7** jump to a scene. **R** restarts and **F** goes fullscreen.
+- Keys **1–9** jump to a scene. **R** restarts and **F** goes fullscreen.
 - `?t=52` starts at the shark.
 - `?t=58.7&hold` freezes time at that moment, which is useful for screenshots.
 
