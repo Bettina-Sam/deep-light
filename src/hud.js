@@ -1,4 +1,4 @@
-// Deep Light · what you carry: torch, wrist gauge, your (virtual) arm; plus subtitles, credits, WATCH AGAIN.
+// Deep Light · what you carry: the torch and the dive card; plus the opening cue, credits, WATCH AGAIN.
 import { THREE, scene, camera, S, T, rand, smooth, canvasTex } from './core.js';
 
 // =====================================================================
@@ -19,13 +19,9 @@ export function textPlane(lines, w, h, sizes, glow = 'rgba(90,230,255,.9)', colo
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false, opacity: 0, fog: false }));
   m.renderOrder = 10; m.visible = false; scene.add(m); return m;
 }
-const RADIO = 'rgba(255,200,90,.9)', RED = 'rgba(255,40,70,.95)';
 export const cues = [
-  { m: textPlane(['Look at a jellyfish to light it up', 'Look around. Sound on.'], 4.2, 1.0, [110, 80]), a: 0.8, b: 5.6, d: 4.3, dy: 0.5 },
-  { m: textPlane(['Reach out. Touch one.'], 1.7, 0.32, [120]), a: 2.4, b: 6.0, d: 2.2, dy: -0.45, xrOnly: true },
-  { m: textPlane(['RADIO · SURFACE', '“Stay quiet. It can hear you.”'], 4.6, 1.0, [60, 92], RADIO, ['#ffd27a', '#ffffff']), a: T.RADIO1 + 0.3, b: T.RADIO1 + 3.4, d: 4.3, dy: 0.2, f: 0.35, follow: true },
-  { m: textPlane(['Don’t move.'], 3.0, 0.7, [170], RED), a: T.SHARK + 1.4, b: T.SHARK + 3.4, d: 4.3, dy: 0.4 },
-  { m: textPlane(['RADIO · SURFACE', '“Swim up! We’ve found you!”'], 4.6, 1.0, [60, 92], RADIO, ['#ffd27a', '#ffffff']), a: T.RADIO2 + 0.3, b: T.RADIO2 + 3.2, d: 4.3, dy: 0.2, f: 0.35, follow: true },
+  { m: textPlane(['Look at a jellyfish to light it up', 'Look around. Sound on.'], 4.2, 1.0, [110, 80]), a: 0.8, b: 5.4, d: 4.3, dy: 0.5 },
+  { m: textPlane(['Reach out. Touch one.'], 1.7, 0.32, [120]), a: 2.0, b: 5.8, d: 2.2, dy: -0.45, xrOnly: true },
 ];
 
 // =====================================================================
@@ -59,78 +55,27 @@ export const beamMat = new THREE.ShaderMaterial({
 }
 
 // =====================================================================
-// YOUR ARM (on screens and phones: the diver's forearm, glove and gauge in the corner of your view)
-// =====================================================================
-export const arm = (() => {
-  const grp = new THREE.Group();
-  const suit = new THREE.MeshStandardMaterial({ color: 0x111619, roughness: 0.8 });
-  const glove = new THREE.MeshStandardMaterial({ color: 0x1d2a30, roughness: 0.6 });
-  const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.26, 6, 14), suit); sleeve.rotation.x = Math.PI / 2; sleeve.position.z = 0.1; grp.add(sleeve);
-  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.03, 18), glove); cuff.rotation.x = Math.PI / 2; cuff.position.z = -0.04; grp.add(cuff);
-  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), glove); palm.scale.set(1.05, 0.45, 1.25); palm.position.z = -0.1; grp.add(palm);
-  for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.0105, 0.055, 4, 8), glove); f.rotation.x = Math.PI / 2 - 0.25; f.position.set(-0.03 + i * 0.02, -0.008, -0.175 + Math.abs(i - 1.5) * 0.008); grp.add(f); }
-  const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.045, 4, 8), glove); th.rotation.set(Math.PI / 2, 0, 0.9); th.position.set(0.052, -0.005, -0.1); grp.add(th);
-  const wrist = new THREE.Object3D(); wrist.position.set(0, 0.0, -0.02); grp.add(wrist);
-  const mid = new THREE.Object3D(); mid.position.set(0, 0.02, -0.1); grp.add(mid);
-  const tip = new THREE.Object3D(); tip.position.set(0, 0.012, -0.19); grp.add(tip);
-  return { grp, wrist, mid, tip, parts: grp.children.slice(0, 7) };
-})();
-
-// =====================================================================
-// THE WRIST GAUGE (fictional simulation readings, clearly labelled)
+// THE DIVE CARD: the original clean flat card. Depth, O2, heart rate. (Fictional readings.)
+// Quest: on your left controller / wrist. Screens: low in the left corner of your view, flat and upright.
 // =====================================================================
 export const gauge = (() => {
-  const c = document.createElement('canvas'); c.width = 640; c.height = 400; const x = c.getContext('2d');
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256; const x = c.getContext('2d');
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.128, 0.08), new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false, depthTest: false, toneMapped: false }));
-  m.renderOrder = 1500;
-  const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.138, 0.09, 0.012), new THREE.MeshStandardMaterial({ color: 0x0b1114, roughness: 0.4, metalness: 0.7 }));
-  bezel.position.z = -0.0065; m.add(bezel);
-  return { m, c, x, tex, next: 0, sweep: 0, blips: [] };
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.075), new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false, depthTest: false, toneMapped: false }));
+  m.renderOrder = 1500; return { m, c, x, tex, next: 0 };
 })();
-export function drawGauge(d) { // d = { depth, o2, bpm, battery, sonar, signal, warn, now }
-  const { x } = gauge, alarm = !!d.warn, col = alarm ? '#ff3b5c' : '#7ff3ff', W = 640, H = 400;
-  x.clearRect(0, 0, W, H); x.fillStyle = 'rgba(2,10,14,.9)'; x.strokeStyle = col; x.lineWidth = 6;
-  x.beginPath(); x.roundRect(5, 5, W - 10, H - 10, 30); x.fill(); x.stroke();
-  x.textBaseline = 'alphabetic'; x.textAlign = 'left';
-  // left column: depth, O2, heart, torch
-  x.fillStyle = '#8fb9c2'; x.font = '600 24px system-ui'; x.fillText('DEPTH', 28, 46);
-  x.fillStyle = '#fff'; x.font = '800 64px system-ui'; x.fillText(d.depth.toFixed(0) + ' m', 24, 106);
-  x.fillStyle = '#8fb9c2'; x.font = '600 24px system-ui'; x.fillText('O₂', 28, 148); x.fillText('TORCH', 196, 148);
-  const o2c = d.o2 < 30 ? '#ff3b5c' : '#7ff3ff';
-  x.fillStyle = o2c; x.font = '800 44px system-ui'; x.fillText(Math.max(0, d.o2).toFixed(0) + '%', 26, 192);
-  x.fillStyle = d.battery < 15 ? '#ff3b5c' : '#ffd27a'; x.fillText(Math.max(0, d.battery).toFixed(0) + '%', 194, 192);
-  x.fillStyle = 'rgba(255,255,255,.14)'; x.fillRect(28, 204, 140, 12); x.fillRect(196, 204, 140, 12);
-  x.fillStyle = o2c; x.fillRect(28, 204, 140 * Math.max(0, d.o2) / 100, 12);
-  x.fillStyle = d.battery < 15 ? '#ff3b5c' : '#ffd27a'; x.fillRect(196, 204, 140 * Math.max(0, d.battery) / 100, 12);
-  x.fillStyle = '#ff8a9b'; x.font = '700 34px system-ui'; x.fillText('♥ ' + d.bpm.toFixed(0) + ' bpm', 28, 260);
-  // radio signal bars
-  x.fillStyle = '#8fb9c2'; x.font = '600 22px system-ui'; x.fillText('RADIO', 232, 260);
-  for (let i = 0; i < 4; i++) { x.fillStyle = d.signal > (i + 0.5) / 4 ? '#ffd27a' : 'rgba(255,255,255,.15)'; x.fillRect(310 + i * 12, 262 - (i + 1) * 8, 8, (i + 1) * 8); }
-  // right: sonar
-  const cx = 500, cy = 150, R = 108;
-  x.strokeStyle = 'rgba(127,243,255,.35)'; x.lineWidth = 2;
-  [R, R * 0.66, R * 0.33].forEach(r => { x.beginPath(); x.arc(cx, cy, r, 0, 7); x.stroke(); });
-  x.beginPath(); x.moveTo(cx - R, cy); x.lineTo(cx + R, cy); x.moveTo(cx, cy - R); x.lineTo(cx, cy + R); x.stroke();
-  gauge.sweep = (d.now * 2.2) % (Math.PI * 2);
-  const sg = x.createConicGradient ? x.createConicGradient(gauge.sweep - 0.9, cx, cy) : null;
-  if (sg) { sg.addColorStop(0, 'rgba(127,243,255,0)'); sg.addColorStop(0.14, 'rgba(127,243,255,.45)'); sg.addColorStop(0.145, 'rgba(127,243,255,0)'); x.fillStyle = sg; x.beginPath(); x.arc(cx, cy, R, 0, 7); x.fill(); }
-  x.save(); x.beginPath(); x.arc(cx, cy, R, 0, 7); x.clip();
-  if (d.sonar >= 3) { // the contact is bigger than the screen
-    const a = 0.35 + 0.25 * Math.sin(d.now * 3); x.fillStyle = `rgba(255,59,92,${a})`; x.beginPath(); x.ellipse(cx, cy + 40, 200, 120, 0, 0, 7); x.fill();
-  } else if (d.sonar > 0) {
-    const n = d.sonar === 2 ? 7 : 1;
-    for (let i = 0; i < n; i++) { const a = i * 2.4 + d.now * 0.1, r = R * (0.45 + 0.4 * ((i * 0.37) % 1)); x.fillStyle = `rgba(255,59,92,${0.5 + 0.5 * Math.sin(d.now * 6 + i)})`; x.beginPath(); x.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 9, 0, 7); x.fill(); }
-  }
-  x.restore();
-  x.fillStyle = '#8fb9c2'; x.font = '600 20px system-ui'; x.textAlign = 'center'; x.fillText('SONAR', cx, cy + R + 28);
-  // warning strip
-  if (alarm) {
-    const blink = Math.floor(d.now * 2.5) % 2 === 0;    // 2.5 Hz text blink, small area: no strobe
-    x.fillStyle = blink ? 'rgba(255,59,92,.95)' : 'rgba(255,59,92,.55)'; x.beginPath(); x.roundRect(22, 290, W - 44, 56, 12); x.fill();
-    x.fillStyle = '#fff'; x.font = `800 ${d.warn.length > 26 ? 26 : 32}px system-ui`; x.fillText('⚠ ' + d.warn, W / 2, 330);
-  }
-  x.fillStyle = 'rgba(160,190,200,.75)'; x.font = '600 18px system-ui'; x.textAlign = 'center'; x.fillText('FICTIONAL SIMULATION · NOT REAL DIVE DATA', W / 2, 380);
+export function drawGauge(depth, o2, bpm, warn, line) {
+  const { x } = gauge, col = warn ? '#ff3b5c' : '#7ff3ff';
+  x.clearRect(0, 0, 512, 256); x.fillStyle = 'rgba(3,12,16,.82)'; x.strokeStyle = col; x.lineWidth = 6;
+  x.beginPath(); x.roundRect(6, 6, 500, 244, 28); x.fill(); x.stroke();
+  x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+  x.fillStyle = '#8fb9c2'; x.font = '600 30px system-ui'; x.fillText('DEPTH', 34, 58); x.fillText('O\u2082', 290, 58);
+  x.fillStyle = '#fff'; x.font = '800 70px system-ui'; x.fillText(depth.toFixed(0) + ' m', 30, 132);
+  x.fillStyle = col; x.fillText(Math.max(0, o2).toFixed(0) + '%', 286, 132);
+  x.fillStyle = 'rgba(255,255,255,.15)'; x.fillRect(34, 162, 444, 22); x.fillStyle = col; x.fillRect(34, 162, 444 * Math.max(0, o2) / 100, 22);
+  if (line) { x.fillStyle = '#ffd27a'; x.font = '600 30px system-ui'; x.fillText(line, 34, 230); }
+  else { x.fillStyle = warn ? '#ff3b5c' : '#ff8a9b'; x.font = '700 36px system-ui'; x.fillText('\u2665 ' + bpm.toFixed(0) + ' bpm', 34, 230);
+    if (warn && Math.floor(performance.now() / 400) % 2) { x.fillStyle = '#ff3b5c'; x.fillText('LOW OXYGEN', 270, 230); } }
   gauge.tex.needsUpdate = true;
 }
 

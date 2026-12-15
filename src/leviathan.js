@@ -1,434 +1,383 @@
 // Deep Light · the Leviathan. The seabed you have been standing on all along.
-//   A · the seabed awakens   B · the eye opens   C · it turns over   D · it swallows you
-import { THREE, scene, U, S, T, rand, smooth, clamp, once, steer, glowSprite, glowTex, canvasTex, normalFromHeight, scaleHeight, hash,
-  spawnBurst, buzz, levLight, lureLight, tA, tB, tC, tD, tQ, UP, V } from './core.js';
-import { ground, groundYaw, groundRoll, EYE_AT, W, rocks, silt, snow, sandTex } from './world.js';
+//   breathes → sand pours off a mound → an eyelid opens → one eye finds you → its spines rise out of the "rocks" →
+//   the whole back rolls → the ground under you splits into a mouth → the lips close over you → a second mouth, inside.
+// Eye, lids, hide, spines, lips and throat are all one surface: the creature field (field.js).
+import { THREE, scene, S, T, U, rand, smooth, clamp, once, buzz, spawnBurst, glowSprite, levLight, throatLight, pointsMat, NOISE_GLSL, tA, tB, tC, tD, UP, V } from './core.js';
 import * as SND from './audio.js';
+import { LV, FIELD_GLSL, EYE_B, MOUTH_L, MOUTH_W, levField, levSurface, levNormal, levToWorld, levDirToWorld, levRight, worldToLev } from './field.js';
+import { seabedMaterial, recenterCreature, snow } from './world.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { fangGeo, teethRow, bodyGeo, DynTube, skinMat, countershade, mergeAll } from './anatomy.js';
+
+const RE = 2.6, BULGE = 1.75;                 // eyeball radius and how far it stands proud of the head
+const EYE = { E: V(), U: V(), Vv: V(), N: V(), C: V() };
+const eyeU = { uE: { value: EYE.E }, uEU: { value: EYE.U }, uEV: { value: EYE.Vv }, uEN: { value: EYE.N }, uOpen: { value: 0 }, uBlink: { value: 0 } };
 
 // =====================================================================
-// SKIN: overlapping scales, wet sheen, bioluminescent pores. Shared by lids, lips, head and jaws.
+// THE EYELIDS: a ring of the same hide, from the fissure (s = 0) out to where it melts into the ground (s = 1)
 // =====================================================================
-const SC_N = [14, 18];
-const skinMap = canvasTex(512, 512, (x, w, h) => {
-  const img = x.createImageData(w, h);
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    const u = i / w, v = j / h, s = scaleHeight(u, v, SC_N[0], SC_N[1]), k = hash(Math.floor(u * SC_N[0] + (Math.floor(v * SC_N[1]) % 2) * 0.5), Math.floor(v * SC_N[1]));
-    const edge = s < 0.08 ? 1 : 0, n = hash(i, j) * 0.12;
-    const r = (0.07 + s * 0.16 + k * 0.05 + n) * 255, g = (0.1 + s * 0.2 + k * 0.04 + n) * 255, b = (0.1 + s * 0.17 + n) * 255;
-    img.data.set([r * (1 - edge * 0.7), g * (1 - edge * 0.7), b * (1 - edge * 0.7), 255], (j * w + i) * 4);
-  }
-  x.putImageData(img, 0, 0);
-}, { repeat: [6, 3] });
-const skinNorm = normalFromHeight(512, 512, (u, v) => scaleHeight(u, v, SC_N[0], SC_N[1]) + hash(Math.floor(u * 512), Math.floor(v * 512)) * 0.03, 6, [6, 3]);
-const poreMap = canvasTex(512, 512, (x, w, h) => {
-  x.fillStyle = '#000'; x.fillRect(0, 0, w, h);
-  for (let r = 0; r < SC_N[1]; r++) for (let c = 0; c < SC_N[0]; c++) {
-    if (hash(c * 3.1, r * 7.7) < 0.72) continue;
-    const cx = (c + 0.5 + (r % 2) * 0.5) / SC_N[0] * w, cy = (r + 0.85) / SC_N[1] * h, g = x.createRadialGradient(cx, cy, 0, cx, cy, 9);
-    g.addColorStop(0, 'rgba(120,255,225,1)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(cx - 10, cy - 10, 20, 20);
-  }
-}, { repeat: [6, 3] });
-export const L = { uSand: { value: 1 }, uPore: { value: 0 }, uWet: { value: 0 } };
-const SKINS = [];
-function skinMat(opts = {}) {
-  const m = new THREE.MeshStandardMaterial({ map: skinMap, normalMap: skinNorm, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.42, metalness: 0.1,
-    emissive: 0xffffff, emissiveMap: poreMap, emissiveIntensity: 1, side: opts.side ?? THREE.FrontSide });
-  m.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, { uTime: U.uTime }, L, { uSandMap: { value: sandTex } });
-    sh.vertexShader = 'varying vec3 vWN; varying vec3 vWP2;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
-      vWN = normalize(mat3(modelMatrix) * objectNormal); vWP2 = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
-    sh.fragmentShader = 'uniform float uTime, uSand, uPore, uWet; uniform sampler2D uSandMap; varying vec3 vWN; varying vec3 vWP2;\n' + sh.fragmentShader
-      .replace('#include <map_fragment>', `#include <map_fragment>
-        ${opts.flesh ? `if (!gl_FrontFacing) { diffuseColor.rgb = vec3(0.2, 0.03, 0.045) * (0.6 + 0.4 * sin(vWP2.x * 3.0 + vWP2.z * 2.0)) * (0.7 + 0.6 * diffuseColor.g); }` : ''}
-        // a crust of sand over the scales (it was the seabed, after all)
-        float up = smoothstep(0.2, 0.85, vWN.y) * (gl_FrontFacing ? 1.0 : 0.0);
-        vec3 sand = texture2D(uSandMap, vWP2.xz * 0.43).rgb * vec3(0.37, 0.54, 0.55);
-        diffuseColor.rgb = mix(diffuseColor.rgb, sand, uSand * up);`)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.16, uWet);`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        totalEmissiveRadiance *= uPore * (0.55 + 0.45 * sin(uTime * 1.7 + vWP2.x * 0.9 + vWP2.z * 0.6)) * (1.0 - uSand * up) * vec3(0.3, 1.0, 0.85);`);
-  };
-  SKINS.push(m); return m;
-}
-const fleshMat = new THREE.MeshStandardMaterial({ color: 0x5a0e16, roughness: 0.22, metalness: 0.05, emissive: 0x140206 });
+const lidGeo = (() => {
+  const NT = 160, NS = 44, pos = [], th = [], ss = [], idx = [];
+  for (let i = 0; i <= NS; i++) for (let j = 0; j <= NT; j++) { pos.push(0, 0, 0); th.push(j / NT * Math.PI * 2); ss.push(Math.pow(i / NS, 1.4)); }
+  for (let i = 0; i < NS; i++) for (let j = 0; j < NT; j++) { const a = i * (NT + 1) + j, b = a + NT + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aTh', new THREE.Float32BufferAttribute(th, 1)); g.setAttribute('aS', new THREE.Float32BufferAttribute(ss, 1)); g.setIndex(idx); return g;
+})();
+const LID_GLSL = `
+  attribute float aTh, aS;
+  uniform vec3 uE, uEU, uEV, uEN; uniform float uOpen, uBlink;
+  vec3 levSurfW(vec2 lp){ vec3 d = levField(lp); vec2 r = levRight(); vec2 q = lp + vec2(d.x, d.z); return vec3(uLevO.x + r.x * q.x + uLevF.x * q.y, d.y, uLevO.y + r.y * q.x + uLevF.y * q.y); }
+  vec3 lidPos(float th, float s, out vec2 lpOut){
+    float open = uOpen * (1.0 - uBlink);
+    float sn = sin(th);
+    vec2 F = vec2(2.4 * cos(th), (0.02 + 1.75 * open * (sn > 0.0 ? 1.0 : 0.6)) * sn * (1.0 - 0.18 * cos(th)));
+    vec2 O = vec2(5.6 * cos(th), 4.5 * sn);
+    vec2 P2 = mix(F, O, s);
+    vec3 Pp = uE + uEU * P2.x + uEV * P2.y;
+    float rho = length(P2);
+    float hug = sqrt(max(${((RE + 0.09) ** 2).toFixed(4)} - rho * rho, 0.0)) - ${(RE - BULGE).toFixed(3)};
+    float marg = 0.16 * exp(-s * 22.0);
+    float fold = open * 0.06 * sin(s * 30.0) * exp(-s * 5.0);
+    vec3 nearP = Pp + uEN * (max(hug, 0.0) + 0.06 + fold - marg);
+    lpOut = toLev(Pp);
+    vec3 farP = levSurfW(lpOut);
+    float w = smoothstep(0.3, 1.0, s);
+    return mix(nearP, farP + uEN * 0.02 * (1.0 - w), w);
+  }`;
+const lidMat = seabedMaterial({
+  head: LID_GLSL,
+  normal: `vec2 lp0, lp1, lp2;
+    vec3 L0 = lidPos(aTh, aS, lp0), L1 = lidPos(aTh + 0.01, aS, lp1), L2 = lidPos(aTh, aS + 0.01, lp2);
+    vec3 objectNormal = normalize(cross(L1 - L0, L2 - L0));
+    if (dot(objectNormal, uEN) < 0.0) objectNormal = -objectNormal;
+    vLev = lp0; vDispY = 0.0;`,
+  begin: 'vec3 transformed = L0;',
+}, eyeU);
+export const lids = new THREE.Mesh(lidGeo, lidMat); lids.frustumCulled = false; lids.visible = false; scene.add(lids);
 
 // =====================================================================
-// THE EYE: layered iris with depth, a slit pupil that hunts you, veined sclera, a wet cornea
+// THE EYE: one, enormous, wet. Gold iris with fibres and crypts, a vertical slit that hunts you, veined sclera.
 // =====================================================================
-const R = 5.6;                                            // eyeball radius (metres)
 export const eye = (() => {
-  const root = new THREE.Group(); root.position.copy(EYE_AT); root.rotation.x = 0.7; ground.add(root);   // tilted toward where you stand
-  const ctr = new THREE.Group(); ctr.position.y = -R + 0.8; root.add(ctr);                                // asleep, it is only a low mound of sand
-  const u = { uLook: { value: V(0, 1, 0) }, uCamL: { value: V() }, uPupil: { value: 0.42 }, uGlow: { value: 0 }, uLit: { value: 0 }, uMem: { value: -1 }, uBlood: { value: 0 }, uTime: U.uTime, uSac: { value: 0 } };
-  const mat = new THREE.ShaderMaterial({ uniforms: u, vertexShader: `
-    uniform vec3 uLook; varying vec3 vN; varying vec3 vVP; varying vec3 vLN; varying vec3 vLP;
-    void main(){ vec3 n = normalize(position); float a = acos(clamp(dot(n, normalize(uLook)), -1.0, 1.0));
-      vec3 p = position + n * 0.34 * smoothstep(0.62, 0.0, a);                 // corneal dome
-      vLN = n; vLP = p; vec4 mv = modelViewMatrix * vec4(p, 1.0); vVP = mv.xyz; vN = normalize(normalMatrix * normalize(p + n * 2.0)); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `
-    uniform vec3 uLook, uCamL; uniform float uPupil, uGlow, uLit, uMem, uBlood, uTime;
-    varying vec3 vN; varying vec3 vVP; varying vec3 vLN; varying vec3 vLP;
-    float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    float n21(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-      return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-    float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * n21(p); p *= 2.03; a *= 0.5; } return s; }
+  const grp = new THREE.Group(); grp.visible = false; scene.add(grp);
+  const u = { uTime: U.uTime, uPupil: { value: 0.5 }, uGlow: { value: 0.6 }, uDim: U.uDim, uLook: { value: new THREE.Vector3(0, 1, 0) } };
+  const m = new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {}]), fog: true,
+    vertexShader: `varying vec3 vP; varying vec3 vVO; varying vec3 vWN; varying vec3 vWP;
+      #include <fog_pars_vertex>
+      void main(){ vP = position; vec4 wp = modelMatrix * vec4(position, 1.0); vWP = wp.xyz; vWN = normalize(mat3(modelMatrix) * normal);
+        vVO = normalize((inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz - position);
+        vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `uniform float uTime, uPupil, uGlow, uDim; uniform vec3 uLook; varying vec3 vP; varying vec3 vVO; varying vec3 vWN; varying vec3 vWP;
+      #include <fog_pars_fragment>
+      ${NOISE_GLSL}
+      void main(){
+        vec3 p = normalize(vP), vo = normalize(vVO);
+        float IR = 0.68;                                                  // sine of the iris' angular radius
+        // the iris sits behind the cornea: look it up with parallax, so it has depth as you move your head
+        vec2 q = p.xy - vo.xy * 0.16 * smoothstep(0.45, 1.0, p.z);
+        float r = length(q) / IR, ang = atan(q.y, q.x);
+        float front = smoothstep(0.0, 0.15, p.z);
+        // --- iris
+        float fib = fbm(vec2(ang * 7.0, r * 2.5)) * 0.6 + fbm(vec2(ang * 22.0, r * 6.0 + 3.0)) * 0.4;
+        float crypt = smoothstep(0.62, 0.78, fbm(vec2(ang * 3.5 + 1.7, r * 5.0)));
+        vec3 iris = mix(vec3(1.0, 0.32, 0.06), vec3(0.85, 0.04, 0.02), smoothstep(0.08, 0.7, r));
+        iris = mix(iris, vec3(0.22, 0.03, 0.02), smoothstep(0.6, 0.95, r) * 0.85);
+        iris *= 0.55 + 0.75 * fib; iris *= 1.0 - crypt * 0.55;
+        iris += vec3(1.0, 0.45, 0.15) * smoothstep(0.06, 0.0, abs(r - 0.42)) * 0.6;     // collarette: a hot ring round the slit
+        iris *= 1.0 - smoothstep(0.86, 1.0, r) * 0.85;                                     // dark limbal ring
+        // --- pupil: a vertical slit that widens in the dark and narrows when it locks on
+        float pw = IR * uPupil * sqrt(max(1.0 - pow(q.y / (IR * 0.97), 2.0), 0.0));
+        float pupil = smoothstep(pw + 0.012, pw - 0.004, abs(q.x)) * step(r, 1.0);
+        vec3 col = mix(iris, vec3(0.02, 0.0, 0.0) + vec3(0.25, 0.05, 0.02) * (1.0 - abs(q.x) / max(pw, 0.001)) * 0.4, pupil);
+        // --- sclera: yellowed, wet, threaded with red veins that thicken toward the lids
+        float vein = smoothstep(0.035, 0.0, abs(fbm(p.xy * 3.0 + p.z * 2.0) - 0.5)) * (0.4 + 0.6 * smoothstep(1.0, 1.6, r));
+        vein += smoothstep(0.02, 0.0, abs(fbm(p.yz * 6.0 + 5.0) - 0.5)) * 0.5 * smoothstep(1.1, 1.6, r);
+        vec3 scl = mix(vec3(0.74, 0.66, 0.42), vec3(0.42, 0.26, 0.16), smoothstep(1.0, 1.7, r)) * (0.85 + 0.15 * vnoise(p.xy * 20.0));
+        scl = mix(scl, vec3(0.62, 0.03, 0.03), clamp(vein * 1.6, 0.0, 1.0) * 0.9);
+        scl = mix(scl, vec3(0.45, 0.08, 0.05), smoothstep(1.2, 1.8, r) * 0.6);                    // raw and bloodshot toward the lids
+        float isIris = smoothstep(1.03, 0.98, r) * front;
+        col = mix(scl, col, isIris);
+        // --- light: soft diffuse from above, a hard wet highlight, the bright window of the surface reflected
+        vec3 N = normalize(vWN), Vw = normalize(cameraPosition - vWP), L = normalize(vec3(0.3, 1.0, 0.25));
+        float dif = 0.3 + 0.7 * max(dot(N, L), 0.0);
+        vec3 R = reflect(-Vw, N);
+        float spec = pow(max(dot(R, L), 0.0), 220.0) * 2.2 + pow(max(dot(R, normalize(vec3(-0.4, 0.8, 0.6))), 0.0), 600.0) * 1.5;
+        float win = smoothstep(0.75, 0.95, R.y) * 0.25;
+        float fres = pow(1.0 - max(dot(N, Vw), 0.0), 3.0);
+        vec3 lit = col * dif * (0.25 + 0.75 * clamp(uDim * 2.0, 0.0, 1.0));
+        lit += col * isIris * (1.0 - pupil) * uGlow * 0.85;                          // it glows: you can see it in the dark
+        lit += vec3(0.6, 0.02, 0.01) * vein * (1.0 - isIris) * uGlow * 0.25;         // and the veins burn faintly
+        lit += vec3(0.9, 0.97, 1.0) * (spec + win + fres * 0.25) * (0.5 + 0.5 * clamp(uDim * 2.0, 0.0, 1.0));
+        gl_FragColor = vec4(lit, 1.0);
+        #include <fog_fragment>
+      }`,
+  });
+  Object.assign(m.uniforms, u);
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(RE, 96, 64), m); grp.add(ball);
+  // a red bloom hanging in the water in front of it (it is the only light left when everything goes black)
+  const halo = glowSprite(0xff1a08, 11, 0); halo.material.depthWrite = false; scene.add(halo);
+  return { grp, ball, halo, u, look: V(0, 0, 1), target: V(), sacc: V(), nextSacc: 0 };
+})();
+
+// =====================================================================
+// SAND: grains pour off the head and stream out of the opening lids (they ride the same field)
+// =====================================================================
+const sandFall = (() => {
+  const N = 2600, ab = new Float32Array(N * 2), seed = new Float32Array(N), pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const lidGrain = i < 900;
+    if (lidGrain) { const th = rand(0, 6.28); ab.set([Math.cos(th) * rand(2.0, 3.1), EYE_B + Math.sin(th) * rand(0.3, 1.9)], i * 2); }
+    else { const a = rand(0, 6.28), r = Math.pow(Math.random(), 0.6) * 9; ab.set([Math.cos(a) * r * 1.2, EYE_B + 2 + Math.sin(a) * r], i * 2); }
+    seed[i] = Math.random();
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aAB', new THREE.BufferAttribute(ab, 2)); g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+  const m = pointsMat(`uniform float uTime, uPx, uDim, uFall, uLidFall; attribute vec2 aAB; attribute float aSeed; varying vec3 vC; varying float vA;
+    ${FIELD_GLSL}
     void main(){
-      vec3 g = normalize(uLook), n = normalize(vLN);
-      // refraction through the cornea: the iris sits deeper than the surface, so it shifts as you move
-      vec3 Vl = normalize(uCamL - vLP); vec3 Vt = Vl - g * dot(Vl, g);
-      vec3 ni = normalize(n - Vt * 0.07);
-      vec3 ev = normalize(vec3(0.0, 0.0, -1.0) - g * (-g.z)); vec3 eh = normalize(cross(g, ev));
-      const float IR = 0.43;
-      float a = acos(clamp(dot(ni, g), -1.0, 1.0)), rr = a / IR;
-      vec2 q = vec2(dot(ni, eh), dot(ni, ev)) / sin(IR); float th = atan(q.y, q.x);
-      // ---- iris
-      float fib = fbm(vec2(th * 7.0, rr * 3.0) + 4.0);
-      float fib2 = 0.5 + 0.5 * sin(th * 90.0 + fbm(vec2(th * 3.0, rr * 5.0)) * 9.0);
-      float jag = 0.045 * sin(th * 13.0) + 0.03 * sin(th * 31.0 + 1.3);
-      float collR = 0.34 + uPupil * 0.3 + jag;
-      float coll = smoothstep(0.07, 0.0, abs(rr - collR));
-      vec3 deep = vec3(0.005, 0.1, 0.11), teal = vec3(0.03, 0.52, 0.48), green = vec3(0.2, 0.55, 0.2), gold = vec3(0.85, 0.62, 0.16);
-      vec3 iris = mix(deep, teal, smoothstep(1.0, 0.5, rr) * (0.5 + 0.7 * fib));
-      iris = mix(iris, green, smoothstep(collR + 0.25, collR, rr) * 0.55);
-      iris = mix(iris, gold, smoothstep(collR + 0.05, collR - 0.15, rr) * 0.75 + coll * 0.7);
-      iris *= 0.6 + 0.6 * fib2;
-      vec2 cc = vec2(th * 7.0 / 3.14159, rr * 6.0); float cr = smoothstep(0.34, 0.1, length(fract(cc) - 0.5)) * step(0.55, h21(floor(cc))) * smoothstep(collR, collR + 0.15, rr) * smoothstep(0.95, 0.75, rr);
-      iris *= 1.0 - cr * 0.7;                                          // crypts
-      float furrow = smoothstep(0.02, 0.0, abs(fract(rr * 4.5 - 0.2) - 0.5) - 0.47) * smoothstep(collR, 0.9, rr);
-      iris *= 1.0 - furrow * 0.4;                                      // contraction furrows
-      iris *= mix(1.0, 0.15, smoothstep(0.84, 1.0, rr));               // dark limbal ring
-      vec2 fc = vec2(th * 24.0, rr * 16.0); float fl = step(0.9, h21(floor(fc))) * smoothstep(0.4, 0.0, length(fract(fc) - 0.5)) * step(rr, 0.95);
-      vec3 flecks = vec3(0.3, 1.0, 0.85) * fl * (0.5 + 0.5 * sin(uTime * 3.0 + h21(floor(fc)) * 40.0));
-      // ---- pupil: a vertical slit (it points at you)
-      float pw = max(uPupil, 0.03);
-      float pd = length(vec2(q.x / pw, q.y / (0.93 - 0.1 * (1.0 - pw))));
-      float pupil = smoothstep(1.0, 0.86, pd);
-      vec3 tapetum = vec3(0.02, 0.2, 0.16) * smoothstep(0.9, 0.0, pd) * (0.3 + uGlow);
-      // ---- sclera: dark, olive, veined
-      float ra = acos(clamp(dot(n, g), -1.0, 1.0)) / IR;
-      vec2 sq = vec2(dot(n, eh), dot(n, ev)); float sth = atan(sq.y, sq.x);
-      vec3 scl = mix(vec3(0.36, 0.33, 0.2), vec3(0.12, 0.11, 0.07), smoothstep(1.1, 2.6, ra));
-      float v1 = smoothstep(0.035, 0.0, abs(fbm(vec2(sth * 4.0, ra * 1.3) + 7.0) - 0.5));
-      float v2 = smoothstep(0.025, 0.0, abs(fbm(vec2(sth * 9.0, ra * 3.0) + 2.0) - 0.5));
-      float vein = (v1 + v2 * 0.6) * smoothstep(1.05, 1.7, ra) * (0.55 + uBlood);
-      scl = mix(scl, vec3(0.42, 0.03, 0.03), clamp(vein, 0.0, 1.0) * 0.85);
-      float kI = smoothstep(1.03, 0.97, rr);
-      vec3 col = mix(scl, iris, kI);
-      col = mix(col, vec3(0.0, 0.006, 0.006) + tapetum, pupil * kI);
-      // ---- nictitating membrane: a milky film that sweeps across once
-      float band = smoothstep(uMem - 0.35, uMem, n.x * 0.5 + 0.5) * smoothstep(uMem + 0.08, uMem, n.x * 0.5 + 0.5);
-      col = mix(col, vec3(0.5, 0.56, 0.5), band * 0.55);
-      // ---- lighting: barely lit by the levLight above it, its own glow, and the wet surface
-      vec3 N = normalize(vN), Vv = normalize(-vVP);
-      vec3 L1 = normalize(vec3(-0.35, 0.85, 0.4)), L2 = normalize(vec3(0.6, 0.3, 0.75));
-      float dif = 0.35 + 0.65 * max(dot(N, L1), 0.0);
-      vec3 c = col * dif * uLit + iris * kI * (1.0 - pupil) * uGlow * 0.55 + flecks * uGlow * 1.5;
-      float fr = pow(1.0 - max(dot(N, Vv), 0.0), 4.0);
-      float sp = pow(max(dot(N, normalize(Vv + L1)), 0.0), 420.0) * 2.4 + pow(max(dot(N, normalize(Vv + L2)), 0.0), 90.0) * 0.25;
-      c += vec3(0.75, 0.95, 1.0) * sp * (0.35 + uLit) + vec3(0.04, 0.14, 0.16) * fr * (0.3 + uLit);
-      gl_FragColor = vec4(c, 1.0); }` });
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(R, 128, 96), mat); ctr.add(ball);
-  // eyelids: two thick scaled shells on the same sphere; they slide apart like real lids
-  const lidM = skinMat({ flesh: true, side: THREE.DoubleSide });
-  const lids = [];
-  for (const side of [-1, 1]) { // -1: far (upper) lid, +1: near (lower) lid
-    const pivot = new THREE.Group(); ctr.add(pivot);
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(R + 0.42, 96, 40, side < 0 ? Math.PI : 0, Math.PI, 0, 1.25), lidM); pivot.add(shell);
-    // the rim: a wet, swollen edge of tissue, and a row of tubercles along it
-    const arc = []; for (let i = 0; i <= 48; i++) { const th = -1.25 + 2.5 * i / 48; arc.push(V(Math.sin(th) * (R + 0.4), Math.cos(th) * (R + 0.4), side * 0.02)); }
-    const rim = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arc), 96, 0.24, 12), fleshMat); pivot.add(rim);
-    lids.push({ pivot, side });
-  }
-  // a glow pooled in the iris that lights the water above it
-  const halo = glowSprite(0x46ffd2, 9, 0); halo.position.y = R + 0.8; ctr.add(halo);
-  return { root, ctr, ball, mat, u, lids, halo, look: V(0, 1, 0), sac: V(), nextSac: 0, open: 0 };
+      vec2 lp = aAB; vec3 d0 = levField(lp), d1 = levField(lp + vec2(0.2, 0.0)), d2 = levField(lp + vec2(0.0, 0.2));
+      vec2 down = -vec2(d1.y - d0.y, d2.y - d0.y); float slope = length(down); down = slope > 1e-4 ? down / slope : vec2(0.0);
+      float age = fract(uTime * (0.32 + aSeed * 0.25) + aSeed * 7.0);
+      bool lidG = aSeed < 0.0 ? false : (gl_VertexID < 900);
+      float on = lidG ? uLidFall : uFall * smoothstep(0.08, 0.3, slope);
+      vec2 q = lp + vec2(d0.x, d0.z) + down * age * (0.6 + slope * 2.0);
+      vec2 r = levRight();
+      vec3 w = vec3(uLevO.x + r.x * q.x + uLevF.x * q.y, d0.y + 0.03 - age * age * (1.4 + slope * 2.5), uLevO.y + r.y * q.x + uLevF.y * q.y);
+      vec4 mv = viewMatrix * vec4(w, 1.0); gl_PointSize = (0.035 + aSeed * 0.05) * uPx / -mv.z; gl_Position = projectionMatrix * mv;
+      vA = on * (1.0 - age) * smoothstep(0.0, 0.1, age) * (0.35 + 0.5 * min(uDim + 0.3, 1.0)); vC = mix(vec3(0.62,0.66,0.56), vec3(0.85,0.85,0.72), aSeed); }`,
+    { uFall: { value: 0 }, uLidFall: { value: 0 }, ...LV });
+  m.blending = THREE.NormalBlending;
+  const p = new THREE.Points(g, m); p.frustumCulled = false; p.visible = false; scene.add(p); return { p, m };
 })();
-function setLids(open) { // 0 closed … 1 wide
-  eye.open = open;
-  eye.lids.forEach(l => { l.pivot.rotation.x = l.side * open * 0.78; });
-}
 
 // =====================================================================
-// THE FALSE RESCUE LIGHT: a lure on a stalk, grown from the seabed
+// DEBRIS: stones and shells that lie on its head and slide off when it moves
 // =====================================================================
-export const lure = (() => {
+const debris = (() => {
+  // smooth, water-worn cobbles (welded vertices, low-frequency lumps), sand-dusted on top
+  const g = mergeVertices(new THREE.IcosahedronGeometry(0.13, 3)), p = g.attributes.position, c = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + 0.18 * Math.sin(x * 23 + z * 7) * Math.cos(y * 17 - x * 9) + 0.08 * Math.sin(z * 41);
+    p.setXYZ(i, x * 1.15 * k, y * 0.62 * k, z * k); const top = THREE.MathUtils.clamp(y / 0.13, 0, 1), v = 0.36 + 0.06 * Math.sin(x * 60 + z * 40);
+    c.set([v + top * 0.16, v * 1.04 + top * 0.17, v * 0.96 + top * 0.12], i * 3); }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.computeVertexNormals();
+  const im = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), 46); im.frustumCulled = false; im.visible = false; scene.add(im);
+  const items = []; for (let i = 0; i < 46; i++) { const a = rand(0, 6.28), r = rand(0.5, 5); items.push({ a: Math.cos(a) * r * 1.2, b: EYE_B + 0.5 + Math.sin(a) * r, s: rand(0.6, 2.2), va: 0, vb: 0, rot: rand(0, 6), spin: 0 }); }
+  return { im, items, d: new THREE.Object3D() };
+})();
+function resetDebris() { debris.items.forEach(it => { it.va = it.vb = 0; it.spin = 0; }); }
+
+// =====================================================================
+// THE SPINES: the "rock ridges" behind the eye were dorsal plates all along. They lift out of the sand in a wave.
+// =====================================================================
+const spines = (() => {
+  const g = new THREE.ConeGeometry(1, 1, 10, 8); g.translate(0, 0.5, 0); const p = g.attributes.position, c = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setZ(i, p.getZ(i) * 0.32 - y * y * 0.55); p.setX(i, p.getX(i) * (1 + 0.12 * Math.sin(y * 11))); const k = 0.25 + y * 0.18 + 0.05 * Math.sin(p.getX(i) * 30); c.set([k, k * 1.08, k * 0.95], i * 3); }
+  g.computeVertexNormals(); g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  const N = 40, im = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }), N); im.frustumCulled = false; im.visible = false; scene.add(im);
+  const items = [];
+  for (let i = 0; i < 20; i++) items.push({ a: Math.sin(i * 0.5) * 0.6, b: 12 + i * 1.9, h: 2.6 * (1 - i / 26), w: 1.1 * (1 - i / 30), d: i * 0.12 });        // down the spine
+  for (const sd of [-1, 1]) for (let i = 0; i < 10; i++) items.push({ a: sd * (8.5 + i * 0.4), b: 2 + i * 3.2, h: 1.3 - i * 0.05, w: 0.8, d: 0.6 + i * 0.15, sd }); // knuckles along the flanks
+  return { im, items, d: new THREE.Object3D(), q: new THREE.Quaternion(), m: new THREE.Matrix4() };
+})();
+
+// =====================================================================
+// THE LIPS' TEETH: a ring of curved, uneven fangs that grows out of the lips when the mouth opens
+// =====================================================================
+const lipTeeth = (() => {
+  const geos = [fangGeo(0.09, 0.55, 0.35, 7, 6), fangGeo(0.14, 1.0, 0.45, 8, 7), fangGeo(0.06, 0.35, 0.25, 6, 5)];
+  const m = new THREE.MeshStandardMaterial({ color: 0xe8dcc4, roughness: 0.3, emissive: 0x1a120a });
+  const items = []; const sets = geos.map(() => []);
+  const N = 70; for (let i = 0; i < N; i++) { const th = (i + rand(-0.3, 0.3)) / N * Math.PI * 2, k = i % 5 === 0 ? 1 : i % 2 ? 2 : 0; sets[k].push(items.length); items.push({ th, k, s: rand(0.7, 1.3), tw: rand(-0.3, 0.3), rho: rand(0.9, 0.96) }); }
+  const ims = geos.map((g, k) => { const im = new THREE.InstancedMesh(g, m, sets[k].length); im.frustumCulled = false; im.visible = false; scene.add(im); return im; });
+  return { items, sets, ims, d: new THREE.Object3D() };
+})();
+
+// =====================================================================
+// THE SECOND MOUTH: inside, something rises out of the throat on a muscular stalk, and opens
+// =====================================================================
+const jaw2 = (() => {
   const grp = new THREE.Group(); grp.visible = false; scene.add(grp);
-  const core = glowSprite(0xf4fff8, 1.1, 1), halo = glowSprite(0x9fffe0, 5.5, 0.55); grp.add(core, halo);
-  const shaftM = new THREE.MeshBasicMaterial({ color: 0xcffff0, transparent: true, opacity: 0.08, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
-  const shaft = new THREE.Mesh(new THREE.ConeGeometry(2.8, 14, 24, 1, true), shaftM); shaft.position.y = -7; grp.add(shaft);
-  // the stalk: a pale, faintly glowing filament you only see once the light starts to move wrong
-  const N = 60, pos = new Float32Array(N * 3), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const stalk = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x8fffe0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-  stalk.frustumCulled = false; scene.add(stalk);
-  return { grp, core, halo, shaft, stalk, N, base: V(), root: V(), dir: V() };
+  const flesh = skinMat({ axis: 'y', zHead: 1, zTail: -1, amp: 0, detail: 3, relief: 0.06, rough: 0.25, emissive: 0x2a0508,
+    extraFrag: 'float vv = smoothstep(0.03, 0.0, abs(fbm(vOP.xz * 4.0 + vOP.y * 3.0) - 0.5)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.35, 0.02, 0.05), vv * 0.7);' });
+  const head = new THREE.Group(); grp.add(head);
+  const upper = new THREE.Group(), lower = new THREE.Group(); head.add(upper, lower);
+  const shell = (top) => { const g = bodyGeo(-0.55, 0.65, 26, 22, s => { const k = Math.pow(Math.sin(Math.PI * Math.min(s * 0.92 + 0.08, 1)), 0.7); return { w: 0.5 * k + 0.02, h: top ? 0.32 * k + 0.01 : 0.03, hb: top ? 0.03 : 0.3 * k + 0.01, y: 0, sq: 2.2 }; }); countershade(g, 0xb04a52, 0x7a1c26, -0.3, 0.3); return g; };
+  upper.add(new THREE.Mesh(shell(true), flesh)); lower.add(new THREE.Mesh(shell(false), flesh));
+  const toothM = new THREE.MeshStandardMaterial({ color: 0xf0e4cc, roughness: 0.3, emissive: 0x201408 });
+  const ring = (y, dir) => s => { const a = -Math.PI * 0.95 + s * Math.PI * 1.9; return { p: V(Math.sin(a) * 0.46, y, 0.05 + Math.cos(a) * 0.55), n: V(0, dir, 0).addScaledVector(V(Math.sin(a), 0, Math.cos(a)), 0.2), t: V(-Math.sin(a), 0, -Math.cos(a)) }; };
+  upper.add(new THREE.Mesh(mergeAll([teethRow(28, ring(-0.01, -1), { r: 0.02, len: 0.18, vary: 1.1, bend: 0.6 }), teethRow(18, s => { const o = ring(-0.01, -1)(s); o.p.multiplyScalar(0.78); return o; }, { r: 0.015, len: 0.12, vary: 1, bend: 0.8 })]), toothM));
+  lower.add(new THREE.Mesh(mergeAll([teethRow(28, ring(0.01, 1), { r: 0.02, len: 0.2, vary: 1.1, bend: 0.6 }), teethRow(18, s => { const o = ring(0.01, 1)(s); o.p.multiplyScalar(0.78); return o; }, { r: 0.015, len: 0.13, vary: 1, bend: 0.8 })]), toothM));
+  const gullet = new THREE.Mesh(new THREE.SphereGeometry(0.42, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.55), new THREE.MeshBasicMaterial({ color: 0x050000, side: THREE.BackSide }));
+  gullet.rotation.x = -Math.PI / 2; gullet.position.z = -0.2; gullet.scale.set(1, 1, 0.6); head.add(gullet);
+  const stalkMat = new THREE.MeshStandardMaterial({ color: 0x9a3a44, roughness: 0.25, emissive: 0x1c0306 });
+  const stalk = new DynTube(50, 16, stalkMat); stalk.m.visible = false; scene.add(stalk.m);
+  return { grp, head, upper, lower, stalk, base: V(), tip: V(), dir: V() };
 })();
-export function updateLure(dt, t, now) {
-  const lt = t - T.LURE, vis = S.running && lt > 0 && t < T.LIGHTOUT + 0.6;
-  lure.grp.visible = vis; lure.stalk.visible = vis;
-  if (!vis) return;
-  once('lureIn', () => {
-    lure.dir.copy(S.fwdFlat); lure.base.copy(S.head).addScaledVector(lure.dir, 10); lure.base.y = S.head.y + 7.5;
-    lure.root.copy(S.head).addScaledVector(lure.dir, 26); lure.root.y = -0.5;
-    SND.chime(4, 0.2); SND.chime(6, 0.12);
-  });
-  steer(lure.dir, 0.25, dt);
-  const mv = smooth(T.LURE_MOVE - T.LURE, T.LURE_MOVE - T.LURE + 1.2, lt), out = smooth(T.LIGHTOUT - T.LURE, T.LIGHTOUT - T.LURE + 0.25, lt);
-  // first it hovers like a search beam; then it starts to twitch and sway like something alive
-  tA.copy(lure.base).add(tB.set(Math.sin(now * 0.5) * 0.3, -smooth(0, 3, lt) * 1.5 + Math.sin(now * 0.7) * 0.2, 0));
-  tA.addScaledVector(S.rightFlat, mv * (Math.sin(now * 1.3) * 1.6 + Math.sin(now * 3.1) * 0.35)); tA.y += mv * Math.sin(now * 1.9 + 1) * 0.8;
-  tA.y -= out * 4; lure.grp.position.copy(tA);
-  const k = (1 - out) * (0.9 + 0.1 * Math.sin(now * 13) * mv);
-  lure.core.material.opacity = k; lure.halo.material.opacity = 0.55 * k; lure.shaft.material.opacity = 0.08 * k * (1 - mv * 0.6);
-  lureLight.position.copy(tA); lureLight.color.setHex(0xcffff0); lureLight.intensity = 4.5 * k;
-  // the stalk: a hanging curve from the light down to the seabed far ahead
-  const P = lure.stalk.geometry.attributes.position;
-  for (let i = 0; i < lure.N; i++) {
-    const s = i / (lure.N - 1);
-    tB.lerpVectors(tA, lure.root, s); tB.y = tA.y + (lure.root.y - tA.y) * Math.pow(s, 0.55) + Math.sin(s * Math.PI) * 2.5;
-    tB.addScaledVector(S.rightFlat, Math.sin(now * 1.3 - s * 3) * 1.4 * (1 - s) * mv);
-    P.setXYZ(i, tB.x, tB.y, tB.z);
-  }
-  P.needsUpdate = true; lure.stalk.material.opacity = 0.32 * mv * (1 - out);
-  if (lt > T.LURE_MOVE - T.LURE + 0.4) once('lureWrong', () => { SND.reverseSwell(1.2, 0.25); SND.noiseHit({ dur: 1.2, f: 300, f2: 120, q: 4, vol: 0.3, at: lure.grp }); });
-}
 
 // =====================================================================
-// THE MAW: a head the size of a building, petal jaws, five rings of teeth down a living throat
+// STATE
 // =====================================================================
-function fangGeo(r, len, bend, seg = 7) {
-  const g = new THREE.ConeGeometry(r, len, seg, 6); g.translate(0, len / 2, 0);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) { const y = p.getY(i) / len; p.setZ(i, p.getZ(i) + bend * len * y * y); p.setX(i, p.getX(i) * (1 - 0.15 * Math.sin(y * 9))); }
-  g.computeVertexNormals(); return g;
-}
-const toothMat = new THREE.MeshPhysicalMaterial({ color: 0xe9e0cc, roughness: 0.22, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.15, emissive: 0x1c1a12, sheen: 0.4 });
-const throatR = d => 1.5 + 4.7 * Math.exp(-d / 6) + 0.16 * Math.sin(d * 2.3);
-export const maw = (() => {
-  const grp = new THREE.Group(); grp.visible = false; scene.add(grp);
-  // throat: ribbed, wet, dark further down, bioluminescent spots in rows
-  const pts = []; for (let i = 0; i <= 90; i++) { const d = i / 90 * 26; pts.push(new THREE.Vector2(throatR(d), -d)); }
-  const thG = new THREE.LatheGeometry(pts, 72); thG.rotateX(Math.PI / 2);
-  const thU = { uFlare: { value: 0 }, uPulse: { value: 0 } };
-  const thM = new THREE.MeshStandardMaterial({ color: 0x6a121c, roughness: 0.25, metalness: 0.05, side: THREE.DoubleSide, emissive: 0xffffff });
-  thM.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, { uTime: U.uTime }, thU);
-    sh.vertexShader = 'uniform float uTime, uPulse; varying vec3 vLP;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-      vLP = position; float d = -position.z;
-      transformed.xy *= 1.0 + 0.05 * sin(uTime * 2.4 - d * 0.6) + uPulse * 0.08 * sin(uTime * 5.0 - d * 0.9);   // peristalsis`);
-    sh.fragmentShader = 'uniform float uTime, uFlare; varying vec3 vLP;\n' + sh.fragmentShader
-      .replace('#include <map_fragment>', `#include <map_fragment>
-        float d = -vLP.z, ang = atan(vLP.y, vLP.x);
-        float rib = 0.5 + 0.5 * sin(d * 2.3); float fold = 0.5 + 0.5 * sin(ang * 22.0 + sin(d * 1.3) * 2.0);
-        diffuseColor.rgb *= (0.55 + 0.45 * rib) * (0.75 + 0.25 * fold);
-        diffuseColor.rgb *= exp(-d / 8.5);                          // swallowed by its own darkness`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        vec2 cell = vec2(ang * 12.0 / 3.14159, d * 1.15); vec2 fc = fract(cell) - 0.5; float id = fract(sin(dot(floor(cell), vec2(12.9, 78.2))) * 437.5);
-        float spot = step(0.55, id) * smoothstep(0.22, 0.0, length(fc));
-        float wave = 0.4 + 0.6 * pow(0.5 + 0.5 * sin(uTime * 3.0 - d * 0.7 + id * 3.0), 3.0);
-        totalEmissiveRadiance = vec3(0.15, 1.0, 0.8) * spot * wave * (0.25 + uFlare * 1.2) * exp(-d / 14.0)
-          + vec3(0.25, 0.02, 0.04) * uFlare * exp(-abs(d - 6.0) / 3.0);`);
-  };
-  grp.add(new THREE.Mesh(thG, thM));
-  // head: a vast scaled mass around the mouth
-  const hp = [[6.4, 0.6], [7.4, 0.2], [9.2, -2.5], [11.2, -7], [12.2, -13], [11.6, -20], [9.4, -28], [6, -36], [2, -42]].map(([r, z]) => new THREE.Vector2(r, z)).reverse();
-  const headG = new THREE.LatheGeometry(new THREE.SplineCurve(hp).getPoints(60), 72); headG.rotateX(Math.PI / 2);
-  const headM = skinMat({ side: THREE.DoubleSide }); grp.add(new THREE.Mesh(headG, headM));
-  // lip ring
-  const lip = new THREE.Mesh(new THREE.TorusGeometry(6.35, 0.85, 20, 96), skinMat()); grp.add(lip);
-  const lipIn = new THREE.Mesh(new THREE.TorusGeometry(6.0, 0.55, 14, 96), fleshMat); lipIn.position.z = -0.4; grp.add(lipIn);
-  // tooth rings down the throat; each ring turns slowly, alternate directions
-  const rings = [];
-  [[0.5, 40, 1.9], [2.7, 34, 1.6], [5.0, 28, 1.35], [7.6, 24, 1.1], [10.8, 20, 0.9]].forEach(([d, n, len], k) => {
-    const rg = new THREE.Group(); rg.position.z = -d; grp.add(rg);
-    const im = new THREE.InstancedMesh(fangGeo(0.12 * len, len, -0.45), toothMat, n * 2); const o = new THREE.Object3D();
-    const rr = throatR(d) - 0.1;
-    for (let i = 0; i < n * 2; i++) {
-      const second = i >= n, a = (i % n) / n * Math.PI * 2 + (second ? Math.PI / n : 0), sc = (second ? 0.6 : 1) * rand(0.75, 1.2);
-      o.position.set(Math.cos(a) * rr, Math.sin(a) * rr, second ? -0.35 : 0);
-      tA.set(-Math.cos(a), -Math.sin(a), -0.55).normalize(); o.quaternion.setFromUnitVectors(UP, tA); o.rotateY(rand(-0.3, 0.3));
-      o.scale.setScalar(sc); o.updateMatrix(); im.setMatrixAt(i, o.matrix);
-    }
-    rg.add(im); rings.push({ rg, d, spin: (k % 2 ? -1 : 1) * rand(0.08, 0.16), base: 1 });
-  });
-  // jaws: four petals hinged at the lip. Open, they fold back; closed, they seal the mouth into a cone.
-  const petals = [];
-  const H = 6.2;
-  for (let k = 0; k < 4; k++) {
-    const phi0 = k * Math.PI / 2 + 0.02, phiM = phi0 + Math.PI / 4 - 0.01;
-    const pg = new THREE.CylinderGeometry(0.35, 6.35, H, 26, 10, true, phi0 + Math.PI / 2, Math.PI / 2 - 0.04);
-    pg.translate(0, H / 2, 0); pg.rotateX(Math.PI / 2);
-    { const p = pg.attributes.position; for (let i = 0; i < p.count; i++) { const z = p.getZ(i) / H, bulge = Math.sin(z * Math.PI) * 0.9; const r = Math.hypot(p.getX(i), p.getY(i)), a = Math.atan2(p.getY(i), p.getX(i)); p.setXYZ(i, Math.cos(a) * (r + bulge), Math.sin(a) * (r + bulge), p.getZ(i)); } pg.computeVertexNormals(); }
-    const hinge = V(Math.cos(phiM) * 6.35, Math.sin(phiM) * 6.35, 0), axis = V(-Math.sin(phiM), Math.cos(phiM), 0);
-    pg.translate(-hinge.x, -hinge.y, 0);
-    const pivot = new THREE.Group(); pivot.position.copy(hinge); grp.add(pivot);
-    pivot.add(new THREE.Mesh(pg, skinMat({ flesh: true, side: THREE.DoubleSide })));
-    // teeth on the inside face of each jaw
-    const im = new THREE.InstancedMesh(fangGeo(0.13, 1.25, -0.5), toothMat, 27); const o = new THREE.Object3D(); let c = 0;
-    for (const hz of [0.18, 0.42, 0.66]) for (let j = 0; j < 9; j++) {
-      const a = phi0 + (j + 0.5) / 9 * (Math.PI / 2 - 0.04), z = hz * H, r = 6.35 + (0.35 - 6.35) * hz + Math.sin(hz * Math.PI) * 0.9 - 0.12;
-      o.position.set(Math.cos(a) * r - hinge.x, Math.sin(a) * r - hinge.y, z);
-      tA.set(-Math.cos(a), -Math.sin(a), -0.6).normalize(); o.quaternion.setFromUnitVectors(UP, tA); o.scale.setScalar((1 - hz * 0.5) * rand(0.8, 1.15)); o.updateMatrix(); im.setMatrixAt(c++, o.matrix);
-    }
-    pivot.add(im);
-    // which way is "open"? test which rotation sign swings the tip away from the axis
-    tB.set(-hinge.x * 0.94, -hinge.y * 0.94, H); const r0 = Math.hypot(tB.x + hinge.x, tB.y + hinge.y);
-    tC.copy(tB).applyAxisAngle(axis, 0.3); const sign = Math.hypot(tC.x + hinge.x, tC.y + hinge.y) > r0 ? 1 : -1;   // open = the tip swings outward
-    petals.push({ pivot, axis, sign });
-  }
-  return { grp, thU, rings, petals, dir: V(), pos: V(), side: V(), lunge0: V() };
-})();
-function setJaws(open) { maw.petals.forEach(p => p.pivot.quaternion.setFromAxisAngle(p.axis, p.sign * open * 1.95)); }
-
-// =====================================================================
-// RESET / UPDATE
-// =====================================================================
-let riseAcc = 0;
 export function resetLeviathan() {
-  riseAcc = 0;
-  groundYaw.position.set(0, 0, 0); groundYaw.rotation.set(0, 0, 0); ground.visible = true;
-  groundRoll.position.set(0, -14, 0); groundRoll.rotation.set(0, 0, 0); ground.position.set(0, 14, 0);
-  W.uBreath.value = 0; W.uScale.value = 0.05; W.uHeave.value = 0; W.uEyeOpen.value = 0; W.uReef.value = 1;
-  L.uSand.value = 1; L.uPore.value = 0; L.uWet.value = 0;
-  silt.mat.uniforms.uLift.value = 0; snow.material.uniforms.uRise.value = 0;
-  rocks.forEach(r => { r.position.copy(r.userData.base); r.rotation.copy(r.userData.rot); });
-  setLids(0); eye.root.position.y = EYE_AT.y; eye.u.uPupil.value = 0.42; eye.u.uGlow.value = 0; eye.u.uLit.value = 0; eye.u.uMem.value = -1; eye.u.uBlood.value = 0; eye.halo.material.opacity = 0;
-  eye.look.set(0, 1, 0);
-  maw.grp.visible = false; setJaws(0); maw.thU.uFlare.value = 0; maw.rings.forEach(r => { r.rg.scale.set(1, 1, 1); r.rg.rotation.z = 0; });
-  levLight.intensity = 0;
+  Object.values(LV).forEach(u => { if (typeof u.value === 'number') u.value = 0; });
+  LV.uLevO.value.set(0, 0); LV.uLevF.value.set(0, -1);
+  recenterCreature(V(0, 0, 0), V(0, 0, -1));
+  [lids, eye.grp, sandFall.p, debris.im, spines.im, jaw2.grp, jaw2.stalk.m, ...lipTeeth.ims].forEach(o => { o.visible = false; });
+  eyeU.uOpen.value = 0; eyeU.uBlink.value = 0; sandFall.m.uniforms.uFall.value = 0; sandFall.m.uniforms.uLidFall.value = 0;
+  levLight.intensity = 0; throatLight.intensity = 0; resetDebris(); snow.material.uniforms.uRise.value = 0;
 }
-resetLeviathan();
+const _n = V(), _p = V(), _q = V(), _r = V(), _f = V(), eyeViewer = V(0, 1.6, 0);
+function placeEye() {
+  // the eye sits on the slope of the head facing you; its frame follows the moving hide
+  levSurface(0, EYE_B, EYE.E);
+  // the surface normal there, ignoring the socket dip (sample around it)
+  levSurface(-3.6, EYE_B, _p); levSurface(3.6, EYE_B, _q); EYE.U.subVectors(_q, _p).normalize();
+  levSurface(0, EYE_B - 2.6, _p); levSurface(0, EYE_B + 2.6, _q); EYE.Vv.subVectors(_q, _p).normalize();
+  EYE.N.crossVectors(EYE.U, EYE.Vv).normalize(); if (EYE.N.y < 0) EYE.N.negate();
+  // the socket turns toward where you stood when it woke: the eye looks AT you, not at the surface far above
+  _r.copy(eyeViewer).sub(EYE.E).normalize(); EYE.N.lerp(_r, 0.42).normalize();
+  EYE.U.crossVectors(UP, EYE.N).normalize();
+  EYE.Vv.crossVectors(EYE.N, EYE.U).normalize();
+  // rebuild E as the tangent-plane centre: average of the samples (the socket itself is depressed)
+  levSurface(-3.6, EYE_B, _p); levSurface(3.6, EYE_B, _q); EYE.E.addVectors(_p, _q).multiplyScalar(0.5);
+  levSurface(0, EYE_B - 2.6, _p); levSurface(0, EYE_B + 2.6, _q); EYE.E.lerp(_r.addVectors(_p, _q).multiplyScalar(0.5), 0.5);
+  EYE.C.copy(EYE.E).addScaledVector(EYE.N, BULGE - RE);
+  eye.grp.position.copy(EYE.C);
+}
 
+// =====================================================================
+// THE FRAME UPDATE
+// =====================================================================
 export function updateLeviathan(dt, t, now) {
-  // ---------- foreshadowing all through the dive
-  // 4.6 s: a single slow breath under the sand. 26 s: the shark feels it. 36–43: the reef is breathing.
-  const stir = Math.exp(-Math.pow((t - T.STIR - 1.2) / 1.0, 2));
-  const reefBreath = smooth(T.REEF + 0.5, T.REEF + 3, t);
-  W.uBreath.value = S.running ? clamp(stir * 0.6 + smooth(T.BOOM, T.BOOM + 0.5, t) * (1 - smooth(T.BOOM + 2, T.BOOM + 4, t)) * 0.7 + reefBreath * 1.0, 0, 1.4) : 0;
-  if (t > T.STIR && t < T.STIR + 1) once('stir', () => { SND.levBreath(0.18, true); SND.rockGrind(null, 0.12, 2.5); });
-  if (t > T.BOOM) once('boom', () => { SND.subBoom(0.9); buzz(0.6, 900); S.shake = 0.5; S.sonar = Math.max(S.sonar, 1); });
-  if (t > T.REEF + 1.5 && t < T.LIGHTOUT) { // the reef rises and falls with it; a heartbeat too slow for anything small
-    if (!S.fired.lvB || now > S.fired.lvB) { S.fired.lvB = now + 3.4; SND.levBreath(0.28, Math.random() < 0.5); }
+  const L = LV, run = S.running;
+  // 0 · a single stir early on (most people miss it): the sand where you stand breathes once
+  const stir = run ? Math.sin(clamp((t - T.STIR) / 2.4, 0, 1) * Math.PI) : 0;
+  if (t > T.STIR && t < T.STIR + 0.1) once('stir', () => { SND.subBoom(0.35); SND.levBreath(0.25, false); });
+  // place the creature under you (invisible: nothing is displaced at this moment)
+  if (run && t > T.BREATHE - 0.6) once('levPlace', () => { recenterCreature(S.head, S.fwdFlat); eyeViewer.copy(S.head); });
+  const act = run && t > T.BREATHE - 0.6;
+  // 1 · breathing; the mound in front of you swells
+  L.uBreath.value = Math.max(stir * 0.5, act ? smooth(T.BREATHE, T.HEAVE, t) : 0);
+  L.uHead.value = act ? 0.62 * smooth(T.BREATHE, T.SAND + 0.6, t) + 0.38 * smooth(T.ROCKS - 0.5, T.ROCKS + 2.5, t) : 0;
+  L.uHeave.value = act ? Math.max(S.shake, 0.8 * Math.exp(-Math.abs(t - T.HEAVE - 0.6) * 1.5), 0.7 * Math.exp(-Math.abs(t - T.ROCKS - 0.8) * 1.2), 0.9 * Math.exp(-Math.abs(t - T.ROLL - 1) * 0.9)) : S.shake * 0.5;
+  L.uSkin.value = act ? smooth(T.SAND - 0.5, T.EYE_OPEN + 0.5, t) : 0;
+  L.uReveal.value = act ? 2.5 + 5 * smooth(T.SAND, T.EYE_WIDE, t) + 12 * smooth(T.ROCKS, T.ROLL, t) + 60 * smooth(T.ROLL, T.MOUTH + 1, t) : 0;
+  L.uRoll.value = act ? smooth(T.ROLL, T.ROLL + 2.2, t) * (1 - 0.4 * smooth(T.MOUTH, T.MOUTH + 2, t)) : 0;
+  L.uSeam.value = act ? smooth(T.MOUTH - 1.6, T.MOUTH - 0.2, t) : 0;
+  const mo = act ? smooth(T.MOUTH, T.MOUTH + 1.9, t) : 0; L.uMouth.value = mo * (0.3 + 0.7 * mo);
+  L.uClose.value = act ? smooth(T.SWALLOW, T.INSIDE, t) : 0;
+  L.uThroat.value = act ? smooth(T.MOUTH - 0.3, T.MOUTH + 1.5, t) : 0;
+  snow.material.uniforms.uRise.value += dt * (act ? 0.4 * smooth(T.ROLL, T.MOUTH, t) : 0);
+  if (!act) { eye.halo.visible = false; [lids, eye.grp, sandFall.p, debris.im, spines.im, jaw2.grp, jaw2.stalk.m, ...lipTeeth.ims].forEach(o => { o.visible = false; }); levLight.intensity = 0; throatLight.intensity = 0; return; }
+
+  // ---- sound leads you to it, wherever you are facing
+  if (t > T.BREATHE) once('lv1', () => { SND.subBoom(0.7); SND.levBreath(0.5, true); });
+  if (t > T.HEAVE) once('lv2', () => { SND.subBoom(1); SND.rockGrind(eye.grp, 0.7, 3); buzz(0.6, 600); });
+  if (t > T.SAND) once('lv3', () => { SND.levBreath(0.7, false); SND.rockGrind(eye.grp, 0.6, 2.5); });
+
+  // ---- the eye and its lids
+  placeEye();
+  lids.visible = true; eye.grp.visible = t > T.SAND - 1;
+  const open = smooth(T.EYE_OPEN, T.EYE_OPEN + 0.9, t) * 0.32 + smooth(T.EYE_OPEN + 1.4, T.EYE_WIDE, t) * 0.68;   // a hesitant crack, then wide
+  eyeU.uOpen.value = open * (1 - smooth(T.SWALLOW + 0.6, T.INSIDE, t));
+  eyeU.uBlink.value = Math.sin(clamp((t - (T.TRACK + 2.4)) / 0.42, 0, 1) * Math.PI);                                     // one slow blink
+  if (t > T.EYE_OPEN) once('lvOpen', () => { SND.jawCreak(eye.grp, 0.6); SND.levBreath(0.6, true); buzz(0.5, 400); });
+  if (t > T.EYE_WIDE - 0.4) once('lvWide', () => { SND.braam(0.75); });
+  sandFall.p.visible = true;
+  sandFall.m.uniforms.uFall.value = smooth(T.HEAVE, T.SAND, t) * (1 - smooth(T.ROLL + 2, T.MOUTH + 1, t)) + smooth(T.ROLL, T.ROLL + 1, t) * 0.6;
+  sandFall.m.uniforms.uLidFall.value = smooth(T.EYE_OPEN - 0.2, T.EYE_OPEN + 0.4, t) * (1 - smooth(T.EYE_WIDE + 1, T.TRACK + 3, t));
+  // the gaze: it finds you, then follows your head; small saccades so it is alive, not a turret
+  tA.copy(S.head).sub(EYE.C).normalize();
+  const lock = smooth(T.EYE_WIDE - 0.6, T.TRACK, t);
+  if (now > eye.nextSacc) { eye.nextSacc = now + rand(0.4, 1.4); eye.sacc.set(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(0.05 * (1 - lock * 0.6)); }
+  tB.copy(EYE.N).lerp(tA, 0.2 + 0.8 * lock).add(tC.copy(EYE.U).multiplyScalar(eye.sacc.x)).add(tD.copy(EYE.Vv).multiplyScalar(eye.sacc.y));
+  if (lock < 0.5 && t < T.EYE_WIDE) tB.addScaledVector(EYE.Vv, -0.4 * (1 - lock));                     // it wakes looking down, then rolls up to you
+  // keep the iris inside the opening
+  const ang = tB.angleTo(EYE.N), maxA = 0.6; if (ang > maxA) tB.lerpVectors(EYE.N, tB.normalize(), maxA / ang);
+  eye.look.lerp(tB.normalize(), Math.min(dt * (2 + lock * 4), 1)).normalize();
+  eye.grp.up.copy(EYE.Vv); eye.grp.lookAt(tC.copy(EYE.C).add(eye.look));
+  eye.u.uPupil.value = 0.55 - 0.42 * lock + 0.1 * smooth(T.MOUTH, T.SWALLOW, t) + 0.02 * Math.sin(now * 3);
+  const black = smooth(T.SAND, T.EYE_OPEN, t), emerge = smooth(T.ROCKS - 0.5, T.ROLL + 1.2, t), gone = smooth(T.SWALLOW, T.INSIDE, t);
+  eye.u.uGlow.value = (0.45 + 0.35 * open) * (1 + 1.4 * black) * (1 - gone * 0.7);
+  L.uPores.value = Math.max(black * 0.35, emerge) * (1 - gone);
+  eye.halo.visible = true; eye.halo.position.copy(EYE.C).addScaledVector(EYE.N, RE + 0.6);
+  eye.halo.material.opacity = open * (0.12 + 0.3 * black * (1 - emerge * 0.5)) * (1 - gone) * (0.9 + 0.1 * Math.sin(now * 2.3));
+  // its own light: amber, pooled in front of the eye (lights the lids and the water)
+  levLight.position.copy(EYE.C).addScaledVector(EYE.N, RE + 1.2); levLight.color.setHex(0xff2a10);
+  levLight.intensity = open * (0.9 + 8 * emerge) * (1 - gone); levLight.distance = 12;   // the eye lights itself; this only warms the lids 
+  if (t > T.TRACK) once('lvTrack', () => { SND.groan(eye.grp, 0.8, 0.5); });
+
+  // ---- debris: stones on its head slide and tumble off as it moves
+  debris.im.visible = true;
+  debris.items.forEach((it, i) => {
+    levNormal(it.a, it.b, _n);
+    const loose = smooth(T.HEAVE, T.SAND + 1, t);
+    if (loose > 0 && _n.y < 0.985) { const [da, db] = worldToLevDir(_n); it.va += da * dt * 9 * loose; it.vb += db * dt * 9 * loose; }
+    it.va *= 1 - dt * 1.2; it.vb *= 1 - dt * 1.2; it.a += it.va * dt; it.b += it.vb * dt; it.spin += Math.hypot(it.va, it.vb) * dt * 3;
+    const bare = smooth(T.BREATHE, T.SAND, t + (i % 7) * 0.15);  // buried at first; the breathing sand slides off them
+    levSurface(it.a, it.b, _p).addScaledVector(_n, (0.06 - 0.16 * (1 - bare)) * it.s);
+    debris.d.position.copy(_p); debris.d.rotation.set(it.spin, it.rot, it.spin * 0.7); debris.d.scale.setScalar(it.s); debris.d.updateMatrix(); debris.im.setMatrixAt(i, debris.d.matrix);
+  });
+  debris.im.instanceMatrix.needsUpdate = true;
+
+  // ---- the spines: they rise out of the sand, front to back, then flex in a slow wave
+  const sp = spines; sp.im.visible = t > T.ROCKS - 1;
+  if (sp.im.visible) {
+    if (t > T.ROCKS) once('lvRocks', () => { SND.rockGrind(eye.grp, 0.9, 4); SND.subBoom(0.8); S.shake = 0.7; });
+    sp.items.forEach((it, i) => {
+      const rise = smooth(T.ROCKS + it.d, T.ROCKS + it.d + 1.6, t), wave = Math.sin(now * 1.4 - it.b * 0.25) * 0.15 * rise;
+      if (rise > 0.02 && !it.burst) { it.burst = 1; levSurface(it.a, it.b, _p); spawnBurst(_p, 0xa8b0a0, 30, 1.2, 0.07, 2.2, 0.8); }
+      levSurface(it.a, it.b, _p); levNormal(it.a, it.b, _n);
+      _f.set(0, 0, 1); levDirToWorld(_f, _q); _q.sub(_r.copy(_n).multiplyScalar(_q.dot(_n))).normalize();
+      _r.crossVectors(_n, _q);
+      sp.m.makeBasis(_r, _n, _q); sp.q.setFromRotationMatrix(sp.m); sp.q.multiply(tQ1.setFromAxisAngle(XAX, -0.35 + wave + (it.sd ? 0.3 : 0)));
+      sp.d.position.copy(_p).addScaledVector(_n, -it.h * (1 - rise) - 0.2); sp.d.quaternion.copy(sp.q); sp.d.scale.set(it.w, it.h, it.w * 1.4);
+      sp.d.updateMatrix(); sp.im.setMatrixAt(i, sp.d.matrix);
+    });
+    sp.im.instanceMatrix.needsUpdate = true;
   }
-  W.uScale.value = 0.05 + 0.25 * reefBreath + 0.7 * smooth(T.HEAVE, T.EYE_OPEN, t);
-  if (t < T.LIGHTOUT) { levLight.intensity = 0; maw.grp.visible = false; SKINS.forEach(m => m.normalScale.setScalar(0.1)); return; }
+  if (t > T.ROLL) once('lvRoll', () => { SND.subBoom(1); SND.levBreath(0.9, false); SND.rockGrind(eye.grp, 1, 4); buzz(1, 1200); });
 
-  // ---------- A · the seabed awakens (43–46)
-  once('lightOut', () => {
-    SND.silence(0.6, 0.04); SND.radioStatic(0.2, 0.3); S.signal = 0.25;
-  });
-  if (t > T.LIGHTOUT + 0.35) once('recenter', () => {
-    // in total darkness, bring the creature's eye round to where you are looking
-    groundYaw.position.set(S.head.x, 0, S.head.z); groundYaw.rotation.y = Math.atan2(-S.fwdFlat.x, -S.fwdFlat.z);
-  });
-  const heave = smooth(T.HEAVE, T.HEAVE + 1, t) * (1 - 0.6 * smooth(T.EYE_OPEN, T.EYE_OPEN + 1.5, t)) + smooth(T.TURN, T.TURN + 0.4, t) * 0.6;
-  W.uHeave.value = heave * (S.running ? 1 : 0);
-  W.uReef.value = 1 - smooth(T.LIGHTOUT, T.LIGHTOUT + 0.4, t);
-  if (t > T.HEAVE) once('heave', () => {
-    SND.subBoom(1.0); SND.rockGrind(null, 0.55, 4); buzz(0.8, 1500); S.sonar = 3; S.warn = 'OBJECT SIZE EXCEEDS SENSOR RANGE';
-    eye.root.getWorldPosition(tA); spawnBurst(tA, 0x9fb6a8, 260, 3.5, 0.12, 3.5, 2.5);
-  });
-  if (t > T.HEAVE && t < T.EYE_OPEN + 0.5 && Math.random() < dt * 1.5) { SND.rockGrind(rocks[(Math.random() * rocks.length) | 0], 0.35, 1.6); }
-  if (t > T.HEAVE && t < T.TURN && (!S.fired.lvH || now > S.fired.lvH)) { S.fired.lvH = now + 1.25; SND.heartbeat(0.75, 1); buzz(0.35, 120); }
-  silt.mat.uniforms.uLift.value = smooth(T.HEAVE, T.HEAVE + 2.5, t) * 1.2 + smooth(T.TURN, T.TURN + 2, t) * 2.5;
-  riseAcc += dt * (smooth(T.HEAVE, T.HEAVE + 1, t) * 1.2 + smooth(T.TURN, T.TURN + 0.5, t) * 4);
-  snow.material.uniforms.uRise.value = riseAcc;
-  L.uSand.value = 1 - 0.75 * smooth(T.HEAVE + 0.5, T.EYE_OPEN + 1, t);
-  L.uPore.value = smooth(T.HEAVE + 0.5, T.EYE_OPEN, t) * 1.2;
-  L.uWet.value = smooth(T.EYE_OPEN, T.EYE_OPEN + 1, t);
-  SKINS.forEach(m => m.normalScale.setScalar(0.1 + 1.1 * (1 - L.uSand.value)));
-  // rocks shift: near ones roll and slide away from the waking eye
-  const shift = smooth(T.HEAVE, T.EYE_OPEN, t) + smooth(T.TURN, T.TURN + 1.5, t);
-  rocks.forEach((r, i) => {
-    const b = r.userData.base, dx = b.x - EYE_AT.x, dz = b.z - EYE_AT.z, d = Math.hypot(dx, dz), k = shift * Math.max(0, 1 - d / 30);
-    r.position.set(b.x + dx / d * k * 1.2, b.y + Math.sin(now * 3 + r.userData.ph) * 0.06 * k + k * 0.2, b.z + dz / d * k * 1.2);
-    r.rotation.set(r.userData.rot.x + k * 0.25 * Math.sin(r.userData.ph), r.userData.rot.y, r.userData.rot.z + k * 0.3 * Math.cos(r.userData.ph));
-  });
-
-  // ---------- B · the eye opens (46–50)
-  // first a crack... a pause... then it opens all the way, and then it looks at you
-  let open = smooth(T.HEAVE + 1.2, T.HEAVE + 2.1, t) * 0.08 + smooth(T.EYE_OPEN, T.EYE_OPEN + 0.7, t) * 0.25 + smooth(T.EYE_OPEN + 1.0, T.EYE_LOCK, t) * 0.62;
-  const blink = Math.exp(-Math.pow((t - (T.EYE_LOCK + 1.5)) / 0.28, 2));        // one slow, deliberate blink
-  open *= 1 - blink * 0.8;
-  open *= 1 - smooth(T.LUNGE, T.LUNGE + 1.5, t) * 0.7;
-  setLids(open);
-  eye.root.position.y = EYE_AT.y + 2.0 * smooth(T.HEAVE + 0.3, T.EYE_OPEN + 0.6, t);   // it pushes up out of the seabed
-  if (t > T.HEAVE + 1.2) once('crack', () => { SND.jawCreak(eye.root, 0.5); eye.root.getWorldPosition(tA); spawnBurst(tA, 0xb8c8b8, 220, 2.2, 0.1, 3.2, 1.6); });
-  if (t > T.EYE_OPEN) once('eyeOpen', () => { SND.levBreath(0.8, true); SND.jawCreak(eye.root, 0.8); SND.braam(0.55, 27.5); buzz(0.6, 800); S.warn = 'UNKNOWN LIFEFORM'; });
-  if (t > T.EYE_LOCK) once('eyeLock', () => {
-    SND.noiseHit({ dur: 0.5, f: 180, f2: 600, q: 6, vol: 0.55, at: eye.root }); SND.thump(30, 0.9, 1.4); SND.silence(1.1, 0.2); buzz(1, 300);
-  });
-  if (t > T.EYE_LOCK + 1.5) once('blink', () => SND.noiseHit({ dur: 0.7, f: 240, q: 4, vol: 0.4, at: eye.root }));
-  // pupil: dilated in the dark, snaps to a slit when it finds you, flutters as it focuses
-  const lock = smooth(T.EYE_LOCK - 0.2, T.EYE_LOCK + 0.35, t);
-  eye.u.uPupil.value = 0.44 - 0.36 * lock + 0.02 * Math.sin(now * 2.3) * lock + 0.18 * smooth(T.TURN + 1.5, T.MOUTH + 1.2, t);
-  eye.u.uMem.value = -0.3 + 1.7 * smooth(T.EYE_LOCK + 2.2, T.EYE_LOCK + 2.9, t);
-  eye.u.uBlood.value = lock * 0.6 + smooth(T.TURN, T.MOUTH, t) * 0.4;
-  const eyeLit = smooth(T.EYE_OPEN - 0.5, T.EYE_OPEN + 1.5, t);
-  eye.u.uGlow.value = 0.25 * smooth(T.HEAVE + 1.2, T.EYE_OPEN, t) + 0.9 * eyeLit + 0.35 * lock;
-  eye.u.uLit.value = 0.12 + 0.6 * eyeLit;
-  eye.halo.material.opacity = 0.22 * eyeLit * (1 - smooth(T.LUNGE, T.LUNGE + 1, t));
-  // gaze: wanders before it wakes; then hunts your head with saccades — quick jumps, then fixation
-  eye.ctr.updateWorldMatrix(true, false);
-  tA.copy(S.head); eye.ctr.worldToLocal(tA); tA.normalize();
-  if (now > eye.nextSac) { eye.nextSac = now + (lock > 0.5 ? rand(0.25, 0.7) : rand(0.6, 1.2)); eye.sac.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(lock > 0.5 ? 0.025 : 0.18); }
-  tB.set(Math.sin(now * 0.35) * 0.3, 1, Math.cos(now * 0.27) * 0.25).normalize();      // drifting, half-asleep
-  tA.lerp(tB, 1 - smooth(T.EYE_OPEN + 0.4, T.EYE_LOCK, t)).add(eye.sac).normalize();
-  // limit how far the iris can turn in its socket
-  const cosLim = Math.cos(0.62); if (tA.y < cosLim) { const h = Math.hypot(tA.x, tA.z) || 1; tA.set(tA.x / h * Math.sin(0.62), cosLim, tA.z / h * Math.sin(0.62)); }
-  eye.look.lerp(tA, Math.min(dt * (lock > 0.5 ? 14 : 4), 1)).normalize();
-  eye.u.uLook.value.copy(eye.look);
-  eye.u.uCamL.value.copy(S.head); eye.ball.worldToLocal(eye.u.uCamL.value);
-  // its light: hung over the eye in the water, so lids, scales and silt catch it
-  eye.root.getWorldPosition(tA); tA.y += 3.2;
-  if (t < T.MOUTH) { levLight.position.copy(tA); levLight.color.setHex(0x46ffd2); levLight.intensity = 18 * (0.15 * smooth(T.HEAVE, T.EYE_OPEN, t) + eyeLit * 0.85) * (0.92 + 0.08 * Math.sin(now * 1.7)); }
-
-  // ---------- C · it turns over (50–54)
-  const roll = smooth(T.TURN, T.TURN + 2.8, t);
-  groundRoll.rotation.z = roll * 0.85; groundRoll.position.y = -14 - roll * 12;   // it rolls AND sinks: the seabed never comes near your head
-  if (t > T.TURN) once('turn', () => {
-    SND.subBoom(1.0); SND.rockGrind(null, 0.8, 3.5); SND.levBreath(1.0, false); SND.roar(eye.root, 0.5, 0.45, 3.5); buzz(1, 2000);
-    S.warn = 'MULTIPLE SIGNALS DETECTED';
-    for (let i = 0; i < 5; i++) { tA.copy(S.head).add(tB.set(rand(-8, 8), -1.5, rand(-8, 8))); spawnBurst(tA, 0xa8bcb0, 120, 2.5, 0.1, 3, 2); }
-  });
-  const mt = t - T.MOUTH;
-  ground.visible = !(S.running && t > T.LUNGE + 0.9);   // once you are inside, there is only the throat
-  maw.grp.visible = S.running && mt > -0.4 && t < T.BLACK + 0.3;
-  if (!maw.grp.visible) return;
-  once('mawIn', () => { maw.dir.copy(S.fwdFlat); });
-  if (t < T.LUNGE) steer(maw.dir, 0.55, dt);
-  // rises out of the abyss the ground rolled away from, ahead and below
-  const rise = smooth(-0.4, 2.0, mt), approach = smooth(2.0, T.LUNGE - T.MOUTH, mt);
-  const dist = 30 - 13 * rise - 3 * approach;
-  tA.copy(S.head).addScaledVector(maw.dir, dist); tA.y = S.head.y - 16 * (1 - rise) - 1.2 + Math.sin(now * 0.7) * 0.25;
-  if (t < T.LUNGE) { maw.grp.position.copy(tA); maw.lunge0.copy(tA); }
-  else { // D · the lunge: accelerates through the last metres until you are inside its throat
-    const u = smooth(0, T.SWALLOW - T.LUNGE, t - T.LUNGE), e = u * u * (3 - 2 * u) * 0.35 + u * u * u * 0.65;
-    tB.copy(S.head).addScaledVector(maw.side, -2.1);     // the lip passes 2 m behind your head
-    maw.grp.position.lerpVectors(maw.lunge0, tB, e);
+  // ---- the mouth: a crack under your feet, sand pouring in, then it opens. Teeth grow from the lips.
+  if (t > T.MOUTH - 1.6) once('lvSeam', () => { levSurface(0, 0, _p); _p.y = -1.5; const o = spot(_p); SND.jawCreak(o, 0.6); SND.noiseHit({ dur: 1.6, f: 300, f2: 90, q: 1, vol: 0.7, at: o }); });
+  if (t > T.MOUTH) once('lvMouth', () => { levSurface(0, 0, _p); _p.y = -6; SND.jawCreak(spot(_p), 1); SND.levBreath(1, true); SND.braam(0.9, 30); buzz(1, 1500); });
+  const teethK = smooth(T.MOUTH + 0.2, T.MOUTH + 1.6, t);
+  lipTeeth.ims.forEach(im => { im.visible = teethK > 0.001; });
+  if (teethK > 0.001) {
+    const cnt = [0, 0, 0];
+    lipTeeth.items.forEach(it => {
+      const a = MOUTH_L * it.rho * Math.cos(it.th), b = MOUTH_W * it.rho * Math.sin(it.th);
+      levSurface(a, b, _p); levNormal(a, b, _n, 0.08);
+      // lean in toward the middle of the mouth
+      levToWorld(0, _p.y, 0, _q); _q.sub(_p).setY(0).normalize(); _f.copy(_n).addScaledVector(_q, 0.35).normalize();
+      lipTeeth.d.position.copy(_p); lipTeeth.d.quaternion.setFromUnitVectors(UP, _f); lipTeeth.d.rotateY(it.tw); lipTeeth.d.scale.setScalar(it.s * teethK);
+      lipTeeth.d.updateMatrix(); lipTeeth.ims[it.k].setMatrixAt(cnt[it.k]++, lipTeeth.d.matrix);
+    });
+    lipTeeth.ims.forEach(im => { im.instanceMatrix.needsUpdate = true; });
   }
-  if (t < T.LUNGE) { maw.grp.lookAt(S.head); maw.side.subVectors(maw.grp.position, S.head).normalize(); }   // opening (+z) faces you
-  else maw.grp.lookAt(tD.copy(maw.grp.position).sub(maw.side));
-  // jaws: unfurl as it rises; work slowly while it stares; then slam shut around you
-  const jawOpen = smooth(0.2, 2.2, mt) * (0.86 + 0.08 * Math.sin(now * 1.6)) * (1 - smooth(T.SWALLOW - 0.05, T.SWALLOW + 0.45, t));
-  setJaws(jawOpen);
-  maw.rings.forEach((r, k) => {
-    r.rg.rotation.z += dt * r.spin * (1 + smooth(T.LUNGE, T.SWALLOW, t) * 4);
-    const bite = k === 2 ? smooth(T.INSIDE + 0.2, T.BLACK - 0.2, t) * 0.5 : 0;
-    const flex = 1 + 0.04 * Math.sin(now * 3 + k) - bite;
-    r.rg.scale.set(flex, flex, 1);
-  });
-  maw.thU.uPulse.value = smooth(T.LUNGE, T.SWALLOW, t);
-  maw.thU.uFlare.value = smooth(T.INSIDE, T.INSIDE + 0.25, t) * (1 - smooth(T.BLACK - 0.6, T.BLACK, t)) * 0.8 + smooth(0, 2, mt) * 0.25;
-  // light lives inside the mouth: it shows you the teeth from within
-  tA.set(0, 0, -1.2 - 5 * smooth(T.INSIDE, T.INSIDE + 0.4, t)); maw.grp.localToWorld(tA);
-  levLight.position.copy(tA); levLight.color.setHex(0x55ffd8);
-  levLight.intensity = 70 * smooth(0, 1.6, mt) * (1 - smooth(T.SWALLOW, T.SWALLOW + 0.15, t) * 0.85) + 16 * smooth(T.INSIDE, T.INSIDE + 0.15, t) * (1 - smooth(T.BLACK - 0.7, T.BLACK - 0.1, t));
-  if (mt > 0) once('mawRise', () => { SND.jawCreak(maw.grp, 0.9); SND.levBreath(1.0, false); SND.groan(maw.grp, 0.8, 0.45); });
-  if (mt > 1.4) once('mawRoar', () => { SND.roar(maw.grp, 0.9, 0.42, 3.2); buzz(0.9, 1600); S.warn = 'OBJECT SIZE EXCEEDS SENSOR RANGE'; });
-  if (t > T.LUNGE - 0.6) once('preLunge', () => SND.silence(0.55, 0.05));
-  if (t > T.LUNGE) once('lunge', () => { SND.swallow(1.0); SND.reverseSwell(1.4, 0.6); SND.roar(maw.grp, 1.0, 0.36, 3); buzz(1, 1500); });
-  if (t > T.SWALLOW) once('swallowed', () => { SND.thump(26, 1.0, 2.2); SND.noiseHit({ dur: 0.4, f: 600, q: 0.6, vol: 0.9 }); buzz(1, 700); S.signal = 0; S.warn = 'SIGNAL LOST'; });
-  if (t > T.INSIDE + 0.25) once('insideRing', () => { SND.jawCreak(maw.rings[2].rg, 1.0); SND.noiseHit({ dur: 0.9, f: 3200, f2: 700, q: 1.5, vol: 0.4 }); });
-  if (t > T.BLACK - 0.5) once('finalRoar', () => { SND.roar(maw.grp, 1.0, 0.3, 4.5); SND.subBoom(1.0); buzz(1, 1200); });
+  levSurface(0, 0, _p); throatLight.position.set(_p.x, -7, _p.z); throatLight.intensity = L.uThroat.value * 22 * (0.85 + 0.15 * Math.sin(now * 2.1)) * (1 - 0.8 * smooth(T.INSIDE - 0.4, T.JAW2 + 0.6, t));  // inside: only the second mouth's own dim glow throatLight.distance = 26;
+  if (t > T.SWALLOW) once('lvSwallow', () => { SND.swallow(1); buzz(1, 1400); });
+
+  // ---- the second mouth: rises from the throat in front of you, opens wide, lunges
+  const j2 = t - T.JAW2, j2vis = j2 > -0.8 && t < T.BLACK + 0.3;
+  jaw2.grp.visible = jaw2.stalk.m.visible = j2vis;
+  if (j2vis) {
+    once('jaw2In', () => { jaw2.dir.copy(S.fwdFlat); jaw2.base.copy(S.head).addScaledVector(S.fwdFlat, 0.9); jaw2.base.y = -9; SND.roar(jaw2.grp, 1, 0.5, 2.2); SND.jawCreak(jaw2.grp, 1); });
+    const rise = smooth(-0.8, 0.9, j2), gape = smooth(0.4, 1.3, j2), lunge = smooth(1.3, T.BLACK - T.JAW2 - 0.05, j2);
+    // the head: from deep in the throat up to just in front of your face (never through it)
+    jaw2.tip.copy(S.head).addScaledVector(jaw2.dir, 1.75 - lunge * 0.75);   // inside the closing lips (they meet ~2.3 m out) jaw2.tip.y = THREE.MathUtils.lerp(-6, S.head.y - 0.35 + lunge * 0.15, rise);
+    jaw2.grp.position.copy(jaw2.tip);
+    jaw2.grp.lookAt(tA.copy(S.head)); jaw2.head.rotation.z = Math.sin(now * 3) * 0.05;
+    jaw2.upper.rotation.x = -gape * 0.55 - Math.sin(now * 9) * 0.03 * gape; jaw2.lower.rotation.x = gape * 0.7 + Math.sin(now * 8) * 0.04 * gape;
+    const st = jaw2.stalk;
+    for (let i = 0; i <= st.nSeg; i++) { const s = i / st.nSeg; st.pts[i].lerpVectors(jaw2.base, jaw2.tip, s); st.pts[i].addScaledVector(jaw2.dir, -Math.sin(s * Math.PI) * 1.2); st.pts[i].x += Math.sin(now * 2 + s * 5) * 0.15 * (1 - s); st.pts[i].addScaledVector(tB.copy(jaw2.dir), -0.5 * s * s); }
+    st.pts[st.nSeg].copy(jaw2.tip).addScaledVector(tB.copy(S.head).sub(jaw2.tip).normalize(), -0.5);
+    st.update(s => (0.55 - 0.15 * s) * (1 + 0.1 * Math.sin(now * 5 - s * 14)));
+    if (j2 > 0.5) once('jaw2Open', () => { SND.groan(jaw2.grp, 1, 0.6); buzz(1, 800); });
+  }
 }
+// helpers
+const XAX = new THREE.Vector3(1, 0, 0), tQ1 = new THREE.Quaternion();
+function worldToLevDir(n) { const F = LV.uLevF.value; return [-F.y * n.x + F.x * n.z, F.x * n.x + F.y * n.z]; }
+function spot(p) { const o = new THREE.Object3D(); o.position.copy(p); scene.add(o); setTimeout(() => scene.remove(o), 8000); return o; }
+export { EYE, sandFall, debris, spines, lipTeeth, jaw2 };
