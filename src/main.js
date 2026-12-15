@@ -2,10 +2,12 @@
 import { THREE, T, SCENES, renderer, scene, camera, rig, hemi, sun, lureLight, levLight, fillLight, throatLight, U, updatePx, S, once, UP, tA, tB, tC, tD, V,
   smooth, win, rand, clamp, steer, flick, buzz, spawnBurst, updateBursts, clearBursts, BG, BG_DARK, FOG } from './core.js';
 import * as SND from './audio.js';
-import { ground, rays, rayMat, snow, kelp, AREA } from './world.js';
-import { jellies, hitMeshes, resetJellies, ignite, updateJellies, updateFish, resetFish, school, updateMantas, whale, dolphin } from './life.js';
+import { LV } from './field.js';
+import { ground, rays, rayMat, snow, kelp, corals, AREA } from './world.js';
+import { jellies, hitMeshes, resetJellies, ignite, updateJellies, updateFish, resetFish, school, updateMantas, resetMantas, mantas, whale } from './life.js';
 import * as LIFE from './life.js';
-import { angler, updateAngler, diver, updateDiver, resetDiver, pred, updatePred } from './predators.js';
+import { angler, updateAngler, pred, updatePred } from './predators.js';
+import { kraken, updateKraken, resetKraken } from './kraken.js';
 import { HAND, vhand, updateVHand, parasite, updateParasite, coil, updateCoil } from './hand.js';
 import { lids, eye, resetLeviathan, updateLeviathan, sandFall, debris, spines, lipTeeth, jaw2 } from './leviathan.js';
 import { cues, reticle, ringB, fader, torch, torchRig, beamMat, gauge, drawGauge, credits, again } from './hud.js';
@@ -15,12 +17,12 @@ let skip = parseFloat(params.get('t')) || 0;                 // ?t=46 jumps ahea
 const HOLD = params.has('hold') ? skip : null;               // ?t=48&hold freezes time (testing)
 const CLEAN = params.has('clean');                           // &clean hides gauge, arm and HUD (screenshots for slides)
 if (CLEAN) document.body.classList.add('clean');
-// QA only: &view=dolphin,30,2.5,0.2 renders from an orbiting inspection camera (the story still tracks your real head)
+// QA only: &view=pred,30,2.5,0.2 renders from an orbiting inspection camera (the story still tracks your real head)
 const VIEW = params.get('view') ? params.get('view').split(',') : null;
 const viewCam = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.03, 400);
 
 // =====================================================================
-// THE WHALE (far off) AND THE DOLPHIN (much too close)
+// THE WHALE (far off)
 // =====================================================================
 function updateWhale(dt, t, now) {
   const vis = S.running && t > 0.8 && t < 17;
@@ -35,51 +37,36 @@ function updateWhale(dt, t, now) {
   whale.grp.position.copy(whale.pos); whale.grp.lookAt(tC.copy(whale.pos).add(whale.dir));
   whale.mat.userData.u.uSwim.value += dt * (0.9 + (whale.away ? 1.2 : 0));
 }
-const dol = { prev: V(), vel: V(), ang: 0, face: V() };
-function updateDolphin(dt, t, now) {
-  const d0 = t - T.DOLPHIN, vis = S.running && d0 > 0 && t < T.D_GONE + 1.6;
-  dolphin.grp.visible = vis; if (!vis) return;
-  once('dolIn', () => {
-    dol.ang = Math.atan2(S.fwdFlat.x, S.fwdFlat.z) + 0.7;
-    dolphin.pos.copy(S.head).add(tA.set(Math.sin(dol.ang) * 13, 0, Math.cos(dol.ang) * 13)); dolphin.pos.y = 1.8; dol.prev.copy(dolphin.pos);
-    SND.dolphinClicks(dolphin.grp, 0);
+// =====================================================================
+// THE FALL: the anglerfish lunges, the seabed under you gives way, and you drop, a long way, into the dark.
+// You land on a deeper floor. The reef is gone (far above). What you landed on is the Leviathan.
+// =====================================================================
+const FALL_D = 34, REEF = () => [kelp, ...corals];
+let abyss = false;
+function setAbyss(on) { abyss = on; REEF().forEach(o => { o.visible = !on; }); }
+function resetFall() { setAbyss(false); rig.position.y = 0; snow.position.y = 0; LV.uFalling.value = 0; }
+function updateFall(dt, t, now) {
+  if (!S.running) return;
+  const f0 = t - T.FALL;
+  if (f0 > 0) once('fallCrack', () => {   // the ground cracks and sags under you: a deep crunch, sand jumps
+    SND.subBoom(1); SND.rockGrind(camera, 0.9, 1.6); buzz(1, 700); S.shake = 1;
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; spawnBurst(tA.set(S.head.x + Math.cos(a) * 1.2, 0.05, S.head.z + Math.sin(a) * 1.2), 0xa8b8a8, 40, 1.4, 0.06, 2.2, 0.9); }
   });
-  // how far gone it is: it changes slowly, in plain view
-  const morph = smooth(T.D_TURN, T.D_SNAP - 0.2, t), lunge = smooth(T.D_SNAP - 0.35, T.D_SNAP, t) * (1 - smooth(T.D_SNAP + 0.25, T.D_SNAP + 0.7, t)), gone = smooth(T.D_SNAP + 0.5, T.D_GONE + 1.4, t);
-  const stalk = smooth(T.D_TURN - 0.5, T.D_TURN + 1.2, t);
-  // play: loops round you, porpoising, always crossing your view
-  dol.ang += dt * (0.55 * (1 - stalk));
-  const R = 4.4 - smooth(0, 3, d0) * 0.6;
-  const toward = Math.atan2(S.fwdFlat.x, S.fwdFlat.z); let da = Math.atan2(Math.sin(dol.ang - toward), Math.cos(dol.ang - toward));
-  if (Math.abs(da) > 1.3) dol.ang -= Math.sign(da) * dt * 1.2;                           // stays where you can see it
-  tA.set(S.head.x + Math.sin(dol.ang) * R, 1.6 + Math.sin(d0 * 2.4) * 0.5 * (1 - stalk), S.head.z + Math.cos(dol.ang) * R);
-  // stalk: stops dead in front of you, hangs there, holds your gaze, drifts closer
-  tB.copy(S.head).addScaledVector(S.fwdFlat, 3.0 - morph * 0.9 - lunge * 1.1).addScaledVector(S.rightFlat, Math.sin(now * 0.8) * 0.3 * (1 - lunge)); tB.y = S.head.y - 0.15;
-  tA.lerp(tB, stalk);
-  // gone: backs off without turning, then wheels and drops into the dark
-  if (gone > 0) tA.addScaledVector(tC.copy(dolphin.pos).sub(S.head).setY(0).normalize(), gone * gone * 18).add(tD.set(0, -gone * 3, 0));
-  dolphin.pos.lerp(tA, Math.min(dt * (lunge > 0 ? 10 : 2.2 + stalk * 2), 1));
-  const dh = dolphin.pos.distanceTo(S.head); if (dh < 1.45) dolphin.pos.addScaledVector(tC.copy(dolphin.pos).sub(S.head).normalize(), 1.45 - dh);   // the snout stops short of your face
-  dol.vel.subVectors(dolphin.pos, dol.prev).divideScalar(Math.max(dt, 1e-3)); dol.prev.copy(dolphin.pos);
-  dolphin.grp.position.copy(dolphin.pos);
-  if (dol.vel.lengthSq() > 0.04) dol.face.lerp(tC.copy(dol.vel).normalize(), Math.min(dt * 4, 1));
-  tC.copy(S.head).sub(dolphin.pos).normalize(); dol.face.lerp(tC, Math.min(dt * 5 * stalk * (1 - gone), 1)).normalize();
-  dolphin.grp.lookAt(tD.copy(dolphin.pos).add(dol.face));
-  // playful roll → stiff, with small wrong twitches
-  const jerk = morph > 0.2 && Math.sin(now * 19) > 0.85 ? 1 : 0;
-  dolphin.body.rotation.set(jerk * 0.08 * morph, jerk * rand(-0.12, 0.12) * morph, (1 - stalk) * Math.sin(now * 1.3) * 0.6);
-  dolphin.u.uSwim.value += dt * (7 * (1 - stalk) + 2 + gone * 14); dolphin.u.uAmp.value = 0.09 * (1 - stalk * 0.7) + gone * 0.08; dolphin.u.uMorph.value = morph;
-  // the jaw opens a little, then more, the teeth lengthen; at the snap it opens wide and slams shut
-  const snapShut = t > T.D_SNAP ? smooth(T.D_SNAP, T.D_SNAP + 0.1, t) : 0;
-  dolphin.jaw.rotation.x = (morph * 0.35 + Math.sin(now * 2.7) * 0.03 * morph + lunge * 0.55) * (1 - snapShut * 0.95) + snapShut * smooth(T.D_SNAP + 0.3, T.D_SNAP + 1.2, t) * 0.4;
-  dolphin.toothU.uGrow.value = 0.4 + morph * 0.9;
-  dolphin.eyes.forEach(e => e.scale.set(0.6 + morph * 0.5, 1 + morph * 0.7, 1.2 + morph * 0.5)); dolphin.eyeM.color.setHex(0x1a1008).lerp(tD.set(0, 0, 0), morph); dolphin.eyeM.emissive.setRGB(0.12 * morph, 0, 0);
-  if (d0 > 1.5) once('dolClick2', () => SND.dolphinClicks(dolphin.grp, 0));
-  if (t > T.D_TURN) once('dolTurn', () => { SND.dolphinClicks(dolphin.grp, 1); SND.creak(dolphin.grp); });
-  if (t > T.D_TURN + 1.6) once('dolHiss', () => SND.noiseHit({ dur: 1.2, f: 2600, f2: 800, q: 1.5, vol: 0.4, at: dolphin.grp }));
-  if (t > T.D_SNAP) once('dolSnap', () => { SND.thump(70, 0.9, 0.25); SND.noiseHit({ dur: 0.1, f: 3000, q: 2, vol: 0.8, at: dolphin.grp }); buzz(0.9, 180); S.flash = 0.4; });
-  if (t > T.D_SNAP + 0.5) once('dolFlee', () => SND.whoosh(dolphin.grp, 0.6, 1));
+  // drop: a short sag, then free fall (ease-in), slowing just before the bottom (all in darkness by then)
+  const p = clamp((t - T.FALL - 0.55) / (T.LAND - 0.9 - T.FALL - 0.55), 0, 1);
+  const y = t < T.LAND ? -0.25 * smooth(T.FALL, T.FALL + 0.5, t) - FALL_D * (p * p * (1.6 - 0.6 * p)) : 0;
+  if (f0 > 0.55) once('fallGo', () => { SND.whoosh(camera, 1, 3.2); SND.noiseHit({ dur: 3.0, f: 160, f2: 50, q: 0.7, vol: 0.6 }); });
+  rig.position.y = y;
+  LV.uFalling.value = t > T.FALL && t < T.LAND ? 1 : 0;              // the seabed seen from below is rock, not flesh
+  // the water rushes up past you: the snow follows you down and streams upward
+  snow.position.y = y - 6 * (y < -0.5 ? 1 : 0);
+  if (t > T.FALL + 0.5 && t < T.LAND) snow.material.uniforms.uRise.value += dt * 14 * p;
+  if (t > T.LAND - 0.25) once('landed', () => { rig.position.y = 0; snow.position.y = 0; setAbyss(true); SND.thump(32, 1, 0.7); SND.subBoom(0.8); buzz(1, 500); S.shake = 0.8;
+    spawnBurst(tA.set(S.head.x, 0.1, S.head.z), 0x8a968a, 120, 2.2, 0.06, 2.6, 0.7); });
+  if (t < T.FALL && abyss) setAbyss(false);
 }
+// the drop is covered by a short black-out at the bottom (you land, then your eyes adjust)
+function fallFade(t) { return S.running ? smooth(T.LAND - 1.1, T.LAND - 0.4, t) * (1 - smooth(T.LAND + 0.1, T.LAND + 1.2, t)) : 0; }
 
 // =====================================================================
 // RESTART (replay resets everything)
@@ -90,14 +77,15 @@ const againHtml = document.getElementById('again');
 function restart(at = 0) {
   t0 = performance.now() / 1000 - (skip || at); const t = skip || at; skip = 0;
   Object.assign(S, { fired: {}, fear: 0.1, o2: 100, battery: 100, torch: 1, flash: 0, blackout: false, shake: 0, sonar: 0, signal: 1, warn: '' });
-  resetJellies(); resetDiver(); resetLeviathan(); resetFish(); clearBursts(); SND.resetAudio(); SND.stopVoice();
+  resetJellies(); resetLeviathan(); resetFall(); resetMantas(); resetKraken(); resetFish(); clearBursts(); SND.resetAudio(); SND.stopVoice();
   cues.forEach(c => { c.placed = false; });
   whale.away = 0;
-  [whale.grp, dolphin.grp, angler.grp, pred.grp, parasite.grp, coil.m].forEach(o => { o.visible = false; });
+  [whale.grp, angler.grp, pred.grp, parasite.grp, coil.m].forEach(o => { o.visible = false; });
   lureLight.intensity = levLight.intensity = fillLight.intensity = throatLight.intensity = 0;
   credits.m.visible = again.m.visible = false; credits.m.material.opacity = 0; againHtml.hidden = true; againDwell = 0;
   nextBreath = t + 1; breathIn = true; nextHB = 0; nextBeep = 0; nextPing = t + 2.5; cardLine = ''; cardLineUntil = 0;
   if (t > T.BREATHE - 1) { rig.position.set(0, 0, 0); }
+  if (t >= T.LAND) setAbyss(true);
 }
 function watchAgain() { if (S.running) restart(0); }
 againHtml.onclick = watchAgain;
@@ -148,7 +136,7 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.key === 'r' || e.key === 'R') restart();
   if (e.key === 'f' || e.key === 'F') document.documentElement.requestFullscreen?.();
-  const n = parseInt(e.key, 10); if (n >= 1 && n <= SCENES.length && S.running) restart(SCENES[n - 1][1]);
+  const n = e.key === '0' ? 10 : parseInt(e.key, 10); if (n >= 1 && n <= SCENES.length && S.running) restart(SCENES[n - 1][1]);
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 let gyro = null, alpha0 = null, swimming = false;
@@ -199,7 +187,7 @@ if (window.isSecureContext && navigator.xr) navigator.xr.isSessionSupported('imm
 const HEMI_SKY = hemi.color.clone(), HEMI_GND = hemi.groundColor.clone(), SUN_C = sun.color.clone();
 const RED_SKY = new THREE.Color(0xb02414), RED_GND = new THREE.Color(0x2a0402), RED_BG = new THREE.Color(0x1c0202);
 // pre-compile every shader so nothing stutters on the Quest when a creature first appears
-const LATE = [whale.grp, dolphin.grp, angler.grp, diver.grp, diver.grab.m, pred.grp, parasite.grp, coil.m, vhand.grp, lids, eye.grp, sandFall.p, debris.im, spines.im, jaw2.grp, jaw2.stalk.m, ...lipTeeth.ims, credits.m, again.m];
+const LATE = [whale.grp, kraken.grp, ...kraken.arms.map(a => a.tube.m), angler.grp, pred.grp, parasite.grp, coil.m, vhand.grp, lids, eye.grp, sandFall.p, debris.im, spines.im, jaw2.grp, jaw2.stalk.m, ...lipTeeth.ims, credits.m, again.m];
 LATE.forEach(o => { o.visible = true; }); renderer.compile(scene, camera); LATE.forEach(o => { o.visible = false; });
 
 // =====================================================================
@@ -294,14 +282,16 @@ function frame() {
 
   // ---- mood: the deeper the story goes, the darker the water (never black: you always see what is there)
   let dimT = 1, dread = 0, reefMusic = 0;
-  if (t < T.D_TURN) { dimT = 1; reefMusic = 0.5; }
-  else if (t < T.DIVER_YANK) { dimT = 0.9; dread = 0.35 + 0.3 * smooth(T.D_TURN, T.D_SNAP, t); }
+  if (t < T.CALM) { dimT = 1; reefMusic = 0.5; }
+  else if (t < T.PRED) { dimT = 0.9; dread = 0.35 + 0.3 * smooth(T.CALM, T.TUG, t); }
   else if (t < T.LURE) { dimT = 0.75; dread = 0.85; }
-  else if (t < T.BREATHE) { dimT = 0.55; dread = 0.3; reefMusic = 0.6 * (1 - smooth(T.LURE_NEAR, T.ANG_REVEAL, t)); }   // the lie: hope, briefly
+  else if (t < T.FALL) { dimT = 0.55; dread = 0.3; reefMusic = 0.6 * (1 - smooth(T.LURE_NEAR, T.ANG_REVEAL, t)); }   // the lie: hope, briefly
+  else if (t < T.LAND) { dimT = 0.55 * (1 - smooth(T.FALL + 0.5, T.LAND - 1.2, t)) + 0.01; dread = 1; }            // falling into the dark
+  else if (t < T.BREATHE) { dimT = 0.3; dread = 1; }
   else if (t < T.SWALLOW) {
     // the lights die as the sand pours off; then nothing but the red eye. Slowly a red glow traces the whole body.
     const black = smooth(T.SAND, T.EYE_OPEN - 0.3, t), emerge = smooth(T.ROCKS - 0.5, T.ROLL + 1.2, t);
-    dimT = 0.42 * (1 - black) + 0.015 * black + 0.3 * emerge; dread = 1; }
+    dimT = 0.3 * (1 - black) + 0.015 * black + 0.3 * emerge; dread = 1; }
   else if (t < T.INSIDE) { dimT = 0.42 * (1 - smooth(T.SWALLOW, T.INSIDE, t)) + 0.04; dread = 1; }
   else { dimT = 0.03; dread = t < T.BLACK ? 1 : 0; }
   if (!S.running) dimT = 1;
@@ -316,12 +306,12 @@ function frame() {
   if (SND.A.ac && S.running) {
     SND.setBus(SND.A.calmBus, (1 - Math.min(dread * 1.2, 1)) * (t < T.BREATHE ? 1 : 0));
     SND.setBus(SND.A.dreadBus, dread); SND.setBus(SND.A.reefBus, reefMusic * 0.9, 1.2);
-    SND.setUnder(t > T.SWALLOW ? 650 : 5200);
+    SND.setUnder(t > T.SWALLOW ? 650 : t > T.FALL + 0.5 && t < T.LAND + 0.6 ? 900 : 5200);
   }
   if (t > T.BREATHE - 1.2) once('quiet', () => SND.silence(1.0, 0.25));
 
   // ---- your body: fear drives breathing, heartbeat, oxygen; you hold your breath while the shark circles
-  const fearT = t < T.D_TURN ? 0.1 : t < T.DIVER_YANK ? 0.5 : t < T.LURE ? 0.92 : t < T.BREATHE ? 0.4 : 1;
+  const fearT = t < T.CALM ? 0.1 : t < T.PRED ? 0.5 : t < T.LURE ? 0.92 : t < T.BREATHE ? 0.4 : 1;
   S.fear += (fearT - S.fear) * Math.min(dt * 0.8, 1);
   const holding = t > T.P_CIRCLE && t < T.P_BITE;
   if (S.running && SND.A.ac && t < T.SWALLOW) {
@@ -335,10 +325,10 @@ function frame() {
     if (S.fear > 0.55 && !holding && !(t > T.EYE_OPEN && t < T.TRACK) && t >= nextHB) { SND.heartbeat(0.28 * S.fear); nextHB = t + 1.05 - 0.5 * S.fear; }
     S.o2 -= dt * (0.35 + 0.9 * S.fear);
     if (S.o2 < 30 && t >= nextBeep) { SND.beep(); nextBeep = t + 1.3; }
-    if (t < T.D_TURN && t >= nextPing) { SND.ping(0.08); nextPing = t + 4.5; }
+    if (t < T.CALM && t >= nextPing) { SND.ping(0.08); nextPing = t + 4.5; }
   }
 
-  // ---- torch: steady and warm; it stutters when the diver is taken, and dies inside
+  // ---- torch: steady and warm; it stutters as the shark charges, and dies when the eye opens
   let tl = 1;
   const blk = S.black || 0;
   if (t >= T.TORCH_FAIL && t < T.TORCH_BACK) tl = flick(0.35) * (0.5 + 0.5 * smooth(T.TORCH_BACK - 0.6, T.TORCH_BACK, t));
@@ -354,10 +344,11 @@ function frame() {
 
   // ---- the story (one world, overlapping beats)
   updateJellies(dt, t, now, dim, touch, (j, ji, k) => { spawnBurst(j.group.position, j.col, 24, 0.5, 0.025, 1.0); SND.chime(ji + 2); buzz(0.25, 40); }, chimeFor);
-  if (t > T.FISH_FLEE) once('fishFlee', () => { school.flee.copy(dolphin.grp.position).sub(S.head).setY(0).normalize().negate(); SND.noiseHit({ dur: 1.4, f: 600, f2: 2400, q: 0.6, vol: 0.4 }); });
+  if (t > T.FISH_FLEE) once('fishFlee', () => { school.flee.copy(pred.grp.position).sub(S.head).setY(0).normalize().negate(); SND.noiseHit({ dur: 1.4, f: 600, f2: 2400, q: 0.6, vol: 0.4 }); });
   updateFish(dt, t, now); updateMantas(dt, t, now);
-  updateWhale(dt, t, now); updateDolphin(dt, t, now);
-  updateDiver(dt, t, now);
+  updateWhale(dt, t, now); updateFall(dt, t, now); updateKraken(dt, t, now);
+  if (t > T.MANTA + 0.4) once('mantaIn', () => SND.whoosh(mantas[0].grp, 0.5, 2.4));
+  if (t > T.MANTA_CLOSE) once('mantaClose', () => { SND.whoosh(mantas[0].grp, 0.8, 1.6); SND.groan(mantas[0].grp, 0.3, 1.5); buzz(0.3, 200); });
   updateParasite(dt, t, now); updateCoil(dt, t, now);
   updatePred(dt, t, now);
   updateAngler(dt, t, now); if (!(t > T.LURE && t < T.ANG_FLEE + 3.5)) lureLight.intensity = 0;
@@ -366,7 +357,7 @@ function frame() {
   updateBursts(dt);
 
   // ---- the radio: the surface talks to you (and later, something that sounds like it)
-  if (t > T.DIVER_YANK + 2.4) once('radio1', () => { SND.radioVoice('Diver two, do you copy? Diver two?'); say('RADIO: "Diver two, do you copy?"', 3.2); });
+  if (t > T.P_FLEE + 0.8) once('radio1', () => { SND.radioVoice('Diver, your heart rate is spiking. Do you copy?'); say('RADIO: "Diver, do you copy?"', 3.2); });
   if (t > T.RADIO) once('radio2', () => { SND.radioVoice('We see your light. Swim up to it. Swim up!'); say('RADIO: "We see you. Swim up!"', 3.4); });
   if (t > T.ANG_REVEAL) once('voiceCut', () => { SND.stopVoice(); SND.radioStatic(0.6, 0.5); });
 
@@ -381,19 +372,19 @@ function frame() {
   S.flash = Math.max(0, S.flash - dt * 2.2);
   S.blackout = S.running && t >= T.BLACK;
   fader.material.color.setRGB(S.flash * 0.6, 0, 0);
-  fader.material.opacity = S.blackout ? 1 : Math.max(1 - vis, S.flash * 0.5, smooth(T.BLACK - 0.4, T.BLACK, t));
+  fader.material.opacity = S.blackout ? 1 : Math.max(1 - vis, S.flash * 0.5, smooth(T.BLACK - 0.4, T.BLACK, t), fallFade(t));
   fader.visible = fader.material.opacity > 0.001;
   if (SND.A.ac && S.running) SND.setMaster(0.9 * vis);
 
   // ---- gaze: light jellies by looking (the calm part only)
-  if (S.running && t < T.D_TURN) {
+  if (S.running && t < T.CALM) {
     const j = hitFrom(S.head, S.fwd);
     if (j >= 0 && !jellies[j].lit) { if (j !== dwellTarget) { dwellTarget = j; dwell = 0; } dwell += dt; if (dwell > 0.6) { ignite(j, chimeFor); dwell = 0; } }
     else { dwellTarget = -1; dwell = Math.max(0, dwell - dt * 2); }
   } else dwell = 0;
   const arc = Math.round(Math.min(again.m.visible ? againDwell / 2 : dwell / 0.6, 1) * 24);
   if (arc !== ringB.userData.arc) { ringB.userData.arc = arc; ringB.geometry.dispose(); ringB.geometry = new THREE.RingGeometry(0.016, 0.022, 40, 1, Math.PI / 2, Math.max(0.001, (arc / 24) * Math.PI * 2)); }
-  reticle.visible = S.running && !CLEAN && (t < T.D_TURN || again.m.visible);
+  reticle.visible = S.running && !CLEAN && (t < T.CALM || again.m.visible);
 
   // ---- credits in the dark, then WATCH AGAIN (60 s)
   credits.m.visible = S.running && t > T.CREDITS;
@@ -435,5 +426,5 @@ renderer.setAnimationLoop(frame);
 // QA: fast-forward the story with a fixed timestep (so stateful creatures arrive where they would in a real run)
 let QA_DT = 0, QA_NOW = 0, QA_HOLD = null;
 function simTo(a, b, step = 1 / 30) { for (let tt = a; tt <= b + 1e-6; tt += step) { QA_DT = step; QA_NOW = 1000 + tt; QA_HOLD = tt; frame(); } QA_DT = 0; QA_HOLD = b; } // then frozen at b
-window.__DL = { stepTo: tt => { t0 = performance.now() / 1000 - tt; frame(); }, simTo, S, T, restart, camera, scene, rig, whale, dolphin, angler, diver, pred, parasite, coil, lids, eye, jaw2, renderer,
+window.__DL = { mantas, manta: mantas[0], kraken, stepTo: tt => { t0 = performance.now() / 1000 - tt; frame(); }, simTo, S, T, restart, camera, scene, rig, whale, angler, pred, parasite, coil, lids, eye, jaw2, renderer,
   setLook: (y, p) => { yaw = y; pitch = p; } };   // rehearsal/testing hook

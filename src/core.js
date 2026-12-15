@@ -9,26 +9,28 @@ export const mergeGeo = mergeGeometries;
 // One continuous world; the beats overlap. The secret: the seabed is one sleeping creature.
 // =====================================================================
 export const T = {
-  // 1 · the beautiful ocean (jellies, schools, rays, a whale far off)
-  STIR: 5.0,                                          // the sand breathes once; most people miss it
-  // 2 · the dolphin that is not a dolphin
-  DOLPHIN: 2.6, D_TURN: 7.4, D_SNAP: 11.0, D_GONE: 12.6, FISH_FLEE: 9.6,
-  // 3 · the other diver
-  DIVER: 9.0, DIVER_YANK: 14.2, DIVER_GONE: 17.5, TORCH_FAIL: 13.6, TORCH_BACK: 16.0,
-  // 4 · something on your hand  · 5 · something round your wrist
-  PARASITE: 16.0, P_WRIST: 18.6, P_GROW: 19.4, COIL: 20.6, WRAP: 22.0, TUG: 24.0, RELEASE: 25.8,
-  // 6 · the predator
-  PRED: 23.6, P_CIRCLE: 26.4, P_CHARGE: 29.0, P_BITE: 30.3, P_FLEE: 30.9, PRED_END: 34.0,
-  // 7 · the light that is not the surface
-  LURE: 31.0, RADIO: 31.8, LURE_NEAR: 34.6, ANG_REVEAL: 36.0, ANG_LUNGE: 37.6, ANG_FLEE: 38.4,
+  // 1 · the beautiful ocean (jellies, schools, a whale far off); the sand breathes once; most people miss it
+  STIR: 4.0, CALM: 9.0,
+  // 2 · the mantas: one glides right past your face. Its eyes are red.
+  MANTA: 4.0, MANTA_CLOSE: 6.5, MANTA_GONE: 9.6,
+  // 3 · something on your hand  · 4 · something round your wrist
+  PARASITE: 10.0, P_WRIST: 12.6, P_GROW: 13.4, COIL: 14.6, WRAP: 16.0, TUG: 18.0, RELEASE: 19.8,
+  // 4b · the arm on your wrist belongs to a kraken: it rises in front of you and stares (red eyes), then the shark scares it off
+  KRAKEN: 16.0, KBODY: 16.7, K_STARE: 17.9, K_FLEE: 19.6, K_GONE: 21.6,
+  // 5 · the shark (your torch stutters as it charges)
+  PRED: 18.4, P_CIRCLE: 20.8, P_CHARGE: 23.4, P_BITE: 24.7, P_FLEE: 25.3, PRED_END: 28.4, FISH_FLEE: 20.8, TORCH_FAIL: 22.9, TORCH_BACK: 25.4,
+  // 6 · the light that is not the surface
+  LURE: 25.6, RADIO: 26.6, LURE_NEAR: 29.2, ANG_REVEAL: 30.6, ANG_LUNGE: 32.2, ANG_FLEE: 33.0,
+  // 7 · the seabed gives way: you fall, deep, into the dark, and land on something
+  FALL: 32.6, LAND: 36.3,
   // 8 · the Leviathan
   BREATHE: 36.8, HEAVE: 38.4, SAND: 39.6, EYE_OPEN: 41.0, EYE_WIDE: 43.6, TRACK: 44.0, ROCKS: 46.0,
   ROLL: 48.6, MOUTH: 50.6, SWALLOW: 53.4, INSIDE: 55.0, JAW2: 55.4, BLACK: 57.4,
   // credits
   CREDITS: 57.5, AGAIN: 60.0, LOOP: 150,
 };
-export const SCENES = [['The beautiful ocean', 0], ['The dolphin', 6.6], ['The other diver', 12.0], ['On your hand', 15.6], ['The predator', 25.6],
-  ['The light', 30.6], ['The seabed', 36.6], ['The eye', 40.6], ['Swallowed', 48.4]];
+export const SCENES = [['The beautiful ocean', 0], ['The mantas', 5.0], ['On your hand', 9.6], ['The kraken', 15.6], ['The shark', 20.4], ['The light', 25.4],
+  ['The fall', 32.0], ['The seabed', 36.4], ['The eye', 40.6], ['Swallowed', 48.4]];
 
 // =====================================================================
 // RENDERER / SCENE / CAMERA
@@ -58,7 +60,7 @@ export const hemi = new THREE.HemisphereLight(0x8fe4ff, 0x0c2a30, 1.25); scene.a
 export const sun = new THREE.DirectionalLight(0xbff0ff, 1.6); sun.position.set(3, 20, 2); scene.add(sun);
 export const lureLight = new THREE.PointLight(0x9fffe0, 0, 9, 1.6); scene.add(lureLight);   // anglerfish lure, kraken glow, the false rescue light
 export const levLight = new THREE.PointLight(0x46ffd2, 0, 40, 1.2); scene.add(levLight);     // the Leviathan's own glow
-export const fillLight = new THREE.PointLight(0x88ffcc, 0, 6, 2); scene.add(fillLight);       // the lost diver's glow stick, the parasite
+export const fillLight = new THREE.PointLight(0x88ffcc, 0, 6, 2); scene.add(fillLight);       // the parasite's glow, the parasite
 export const throatLight = new THREE.PointLight(0xff5a3a, 0, 30, 1.4); scene.add(throatLight); // the inside of the Leviathan
 
 export const U = { uTime: { value: 0 }, uPx: { value: 600 }, uDim: { value: 1 } };

@@ -1,4 +1,4 @@
-// Deep Light · the beautiful ones: jellyfish, fish schools, manta rays, a whale far off, and the dolphin that isn't.
+// Deep Light · the beautiful ones: jellyfish, fish schools, manta rays, and a whale far off.
 import { THREE, scene, U, S, T, rand, smooth, clamp, glowTex, glowSprite, canvasTex, spawnBurst, tA, tB, tC, tD, UP, V } from './core.js';
 import { bodyGeo, bump, fangGeo, teethRow, finGeo, countershade, skinMat, mergeAll, toothMaterial } from './anatomy.js';
 
@@ -78,6 +78,7 @@ export function updateJellies(dt, t, now, dim, touch, onTouch, onChime) {
     j.cw += ((ji < 2 ? curiousT : 0) - j.cw) * Math.min(dt * 0.5, 1);
     tC.set(j.base.x, j.base.y + Math.sin(now * 0.45 + j.ph) * 0.25 + lift * (6 + ji % 4 * 2), j.base.z);
     if (j.cw > 0.001) { tB.copy(S.head).addScaledVector(S.fwdFlat, 0.62).addScaledVector(S.rightFlat, ji ? 0.32 : -0.3); tB.y = S.head.y - 0.22 + Math.sin(now * 0.7 + j.ph) * 0.06; tC.lerp(tB, j.cw); }
+    j.group.visible = t < T.LAND;
     j.group.position.copy(tC).add(j.off); j.group.scale.setScalar(1 - 0.45 * j.cw); j.group.rotation.y += dt * 0.15;
     j.off.multiplyScalar(1 - Math.min(dt * 0.35, 1));
     for (let k = 0; k < touch.n; k++) {
@@ -153,7 +154,7 @@ export function updateFish(dt, t, now) {
     const away = Math.max(school.fleeK, quake);
     if (away > 0) tA.addScaledVector(school.flee, away * 26).add(tB.set(0, quake * 8, 0));
     sc.c.lerp(tA, Math.min(dt * (0.6 + away * 1.2), 1));
-    const vis = !(t > T.ROLL + 2);
+    const vis = t < T.LAND;                       // left behind on the reef when you fall
     sc.im.visible = vis; if (!vis) return;
     for (let i = 0; i < sc.n; i++) {
       const f = sc.F[i];
@@ -207,19 +208,52 @@ function makeManta() {
   const lobeM = new THREE.MeshStandardMaterial({ color: 0x18242e, roughness: 0.6, side: THREE.DoubleSide });
   for (const s of [-1, 1]) { const lg = new THREE.CylinderGeometry(0.03, 0.11, 0.62, 8, 4, true, 0, Math.PI * 1.3); lg.rotateX(Math.PI / 2); const l = new THREE.Mesh(lg, lobeM); l.position.set(s * 0.32, 0.02, 0.62); l.rotation.y = s * 0.25; grp.add(l); }
   const tg = bodyGeo(-3.2, -0.8, 12, 5, s => ({ w: 0.006 + 0.03 * s * s, h: 0.006 + 0.03 * s * s })); grp.add(new THREE.Mesh(tg, lobeM));
+  // eyes, set at the sides of the head behind the cephalic fins: they glow red (they are not supposed to)
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0xff2410 }), eyes = [];
+  for (const s of [-1, 1]) {
+    const socket = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 10), lobeM); socket.scale.set(0.8, 0.7, 1); socket.position.set(s * 0.44, 0.05, 0.7); grp.add(socket);
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 12), eyeM); e.position.set(s * 0.5, 0.06, 0.72); grp.add(e);
+    const slit = new THREE.Mesh(new THREE.SphereGeometry(0.066, 12, 8, 0, Math.PI * 2, 0, Math.PI), new THREE.MeshBasicMaterial({ color: 0x080000 })); slit.scale.set(0.18, 1, 1); slit.position.copy(e.position); slit.rotation.y = s * Math.PI / 2; grp.add(slit);
+    const glow = glowSprite(0xff1a08, 0.55, 0.7); glow.material.depthWrite = false; glow.position.set(s * 0.56, 0.06, 0.72); grp.add(glow); eyes.push(glow);
+  }
   scene.add(grp);
-  return { grp, u, a: rand(0, 6.28), r: rand(10, 16), y: rand(5.5, 8.5), sp: rand(0.08, 0.13) * (Math.random() < .5 ? 1 : -1), ph: rand(0, 6), c: V() };
+  return { grp, u, eyes, eyeM, a: rand(0, 6.28), r: rand(10, 16), y: rand(5.5, 8.5), sp: rand(0.08, 0.13) * (Math.random() < .5 ? 1 : -1), ph: rand(0, 6), c: V() };
 }
 export const mantas = [makeManta(), makeManta(), makeManta()];
+const passA = V(), passR = V();
+let passSet = false;
+export function resetMantas() { passSet = false; }
 export function updateMantas(dt, t, now) {
   const panic = t > T.HEAVE ? 1 : 0;
-  mantas.forEach(m => {
+  // the close pass: one manta leaves the others, glides in front of you at arm's length, slows,
+  // tilts its head so you see its eye... it is red, and it is looking at you. Then it is gone.
+  const pass = S.running ? smooth(T.MANTA, T.MANTA + 1.4, t) * (1 - smooth(T.MANTA_GONE - 1.2, T.MANTA_GONE + 0.6, t)) : 0;
+  if (S.running && t > T.MANTA && !passSet) { passSet = true; passA.copy(S.fwdFlat); passR.copy(S.rightFlat); }
+  if (t < T.MANTA) passSet = false;
+  mantas.forEach((m, mi) => {
     m.u.uT.value += dt * (1 + panic * 1.6); m.a += m.sp * dt * (1 + panic * 2);
     m.c.lerp(tA.set(S.head.x, 0, S.head.z), Math.min(dt * 0.2, 1));
     const x = m.c.x + Math.cos(m.a) * m.r, z = m.c.z + Math.sin(m.a) * m.r, y = m.y + Math.sin(now * 0.3 + m.ph) * 0.6 + panic * smooth(T.HEAVE, T.HEAVE + 4, t) * 10;
-    m.grp.position.lerp(tA.set(x, y, z), Math.min(dt * 2, 1)); const s = Math.sign(m.sp);
-    m.grp.lookAt(m.grp.position.x - Math.sin(m.a) * s, m.grp.position.y, m.grp.position.z + Math.cos(m.a) * s); m.grp.rotateZ(-0.25 * s);
-    m.grp.visible = t < T.ROLL + 1;
+    tA.set(x, y, z);
+    const s = Math.sign(m.sp);
+    let close = 0;
+    if (mi === 0 && pass > 0) {
+      // across your view from right to left, 2.2 m out, slowest right in front of you (a cubic glide)
+      const u = clamp((t - T.MANTA) / (T.MANTA_GONE - T.MANTA), 0, 1) * 2 - 1, lat = 8.5 * u * u * u + 0.8 * u;
+      tB.copy(S.head).addScaledVector(passA, 3.1).addScaledVector(passR, -lat); tB.y = S.head.y - 0.7 + 0.8 * u * u;
+      tA.lerp(tB, pass);
+      close = pass * (1 - Math.min(Math.abs(u) * 1.6, 1));
+    }
+    m.grp.position.lerp(tA, Math.min(dt * (2 + pass * 4), 1));
+    if (mi === 0 && pass > 0.02) {
+      // head toward travel (right to left), banking so its top and eye turn to face you as it passes
+      m.grp.lookAt(tC.copy(m.grp.position).addScaledVector(passR, -1).addScaledVector(passA, -0.25 * close));
+      m.grp.rotateZ(-0.22 * close); m.grp.rotateX(0.1 * close);
+    } else { m.grp.lookAt(m.grp.position.x - Math.sin(m.a) * s, m.grp.position.y, m.grp.position.z + Math.cos(m.a) * s); m.grp.rotateZ(-0.25 * s); }
+    // the eyes: a dim red ember far off; up close they flare
+    const flare = mi === 0 ? 0.35 + 1.2 * close + 0.15 * Math.sin(now * 3) : 0.3;
+    m.eyes.forEach(g => { g.material.opacity = 0.45 * flare; g.scale.setScalar(0.4 + 0.5 * flare); });
+    m.grp.visible = t < T.LAND;
   });
 }
 
@@ -243,56 +277,3 @@ export const whale = (() => {
   return { grp, mat, fl, pos: V(), dir: V() };
 })();
 
-// =====================================================================
-// THE DOLPHIN: plays with you... then, slowly, it is not a dolphin any more
-// Body lofted from cross-sections (melon, rostrum, tail stock), articulated lower jaw on a hinge, teeth that grow.
-// =====================================================================
-export const dolphin = (() => {
-  const grp = new THREE.Group(), body = new THREE.Group(); grp.add(body); grp.visible = false; scene.add(grp);
-  const Z0 = -1.25, Z1 = 1.2, MOUTH_Z = 0.78, JAW_Y = -0.035;
-  const prof = s => {
-    const z = Z0 + (Z1 - Z0) * s;
-    const torso = Math.pow(Math.sin(Math.PI * clamp(s * 0.95 + 0.03, 0, 1)), 0.62);
-    let w = 0.25 * torso, h = 0.27 * torso, hb = 0.26 * torso, y = 0;
-    w += 0.012 * bump(s, 0.72, 0.86); h += 0.06 * bump(s, 0.7, 0.88);                         // the melon
-    if (z > 0.95) { const k = smooth(0.95, 1.02, z); w = THREE.MathUtils.lerp(w, 0.05 * (1 - (z - 0.95) / 0.3), k); h = THREE.MathUtils.lerp(h, 0.035, k); hb = THREE.MathUtils.lerp(hb, 0.035, k); y = -0.03 * k; } // rostrum
-    if (z > MOUTH_Z) hb = Math.min(hb, 0.012 + 0.03 * (1 - smooth(MOUTH_Z, MOUTH_Z + 0.2, z)));  // the lower jaw is a separate piece
-    if (s < 0.16) { w *= 0.75 + s; }                                                           // tail stock flattened side-to-side
-    return { w: Math.max(w, 0.006), h: Math.max(h, 0.006), hb: Math.max(hb, 0.004), y, sq: 2.2 };
-  };
-  const bodyG = bodyGeo(Z0, Z1, 70, 32, prof);
-  countershade(bodyG, 0x4d5d6a, 0xdfe5e8, -0.08, 0.1, (c, x, y, z) => { if (y > -0.06 && y < 0.03 && z > -0.6 && z < 0.5) c.lerp(new THREE.Color(0x8a99a4), 0.35 * Math.max(0, Math.sin((z + 0.6) * 2.8))); });
-  // the change: skin pales and thins, a network of dark veins surfaces, the ribs show faintly through
-  const vein = `float vn = fbm(vOP.zy * 7.0 + vOP.x * 3.0), vn2 = fbm(vOP.zx * 13.0 + 4.0);
-    float vein = smoothstep(0.022, 0.0, abs(vn - 0.5)) + 0.6 * smoothstep(0.015, 0.0, abs(vn2 - 0.5));
-    float rib = smoothstep(0.7, 1.0, sin(vOP.z * 34.0)) * smoothstep(0.0, 0.12, vOP.y + 0.05) * (1.0 - smoothstep(0.3, 0.45, abs(vOP.z - 0.05))) * step(0.1, abs(vOP.x));
-    vec3 pale = diffuseColor.rgb * vec3(0.92, 0.86, 0.86) + vec3(0.06, 0.03, 0.03);
-    diffuseColor.rgb = mix(diffuseColor.rgb, mix(pale, vec3(0.28, 0.04, 0.08), clamp(vein, 0.0, 1.0) * 0.75), uMorph);
-    gH += uMorph * (rib * 0.006 + vein * 0.002);`;
-  const mat = skinMat({ axis: 'y', zHead: Z1, zTail: Z0, amp: 0.09, waves: 0.6, detail: 5, relief: 0.012, rough: 0.28, scars: 0.5, extraFrag: vein });
-  body.add(new THREE.Mesh(bodyG, mat));
-  // fins with real thickness
-  const finM = mat;
-  const dorsal = finGeo([[0, 0], [-0.18, 0.28], [-0.32, 0.33], [-0.2, 0.2], [-0.3, 0]], 0.03); countershade(dorsal, 0x45535f, 0x45535f); dorsal.rotateY(-Math.PI / 2); dorsal.translate(0, 0.24, 0.12); body.add(new THREE.Mesh(dorsal, finM));
-  for (const s of [-1, 1]) { const f = finGeo([[0, 0], [0.12, -0.05], [0.3, -0.2], [0.1, -0.1], [0, -0.08]], 0.022); countershade(f, 0x4d5d6a, 0x9aa6ae, -0.3, 0.1); f.rotateX(-Math.PI / 2); f.rotateY(s > 0 ? 0.5 : Math.PI - 0.5); f.translate(s * 0.17, -0.13, 0.48); body.add(new THREE.Mesh(f, finM)); }
-  const fl = finGeo([[0, 0.05], [0.42, -0.12], [0.36, -0.2], [0.05, -0.1], [0, -0.06], [-0.05, -0.1], [-0.36, -0.2], [-0.42, -0.12]], 0.025); countershade(fl, 0x4d5d6a, 0x4d5d6a); fl.rotateX(-Math.PI / 2); fl.translate(0, 0, Z0 + 0.04); body.add(new THREE.Mesh(fl, finM));
-  // the lower jaw: hinged at the gape, so it can open... and keep opening
-  const jaw = new THREE.Group(); jaw.position.set(0, JAW_Y, MOUTH_Z); body.add(jaw);
-  const jg = bodyGeo(0, 0.48, 20, 16, s => { const k = 1 - s * 0.82; return { w: 0.075 * k + 0.008, h: 0.01, hb: 0.055 * k * (1 - s * 0.3) + 0.006, y: 0, sq: 2.3 }; });
-  countershade(jg, 0xcfd6da, 0xe4e8ea); jaw.add(new THREE.Mesh(jg, mat));
-  const gumM = new THREE.MeshStandardMaterial({ color: 0x3a0c14, roughness: 0.3, emissive: 0x120206 });
-  const tongue = new THREE.Mesh(bodyGeo(0.02, 0.36, 10, 10, s => ({ w: 0.05 * (1 - s * 0.7), h: 0.012, hb: 0.004 })), gumM); tongue.position.y = 0.008; jaw.add(tongue);
-  const palate = new THREE.Mesh(bodyGeo(MOUTH_Z, Z1 - 0.02, 12, 10, s => ({ w: 0.07 * (1 - s * 0.8) + 0.008, h: 0.004, hb: 0.012, y: JAW_Y + 0.006 })), gumM); body.add(palate);
-  // teeth: uneven, crooked, curved, in two rows; they grow from small conical pegs into needles
-  const toothM = toothMaterial();
-  const upperAt = side => s => ({ p: V(side * (0.062 * (1 - s * 0.8) + 0.004), JAW_Y + 0.002, MOUTH_Z + 0.04 + s * 0.4), n: V(side * 0.15, -1, 0), t: V(-side * 0.4, 0, -0.5) });
-  const lowerAt = side => s => ({ p: V(side * (0.066 * (1 - s * 0.8) + 0.004), 0.008, 0.04 + s * 0.4), n: V(side * 0.15, 1, 0), t: V(-side * 0.4, 0, -0.5) });
-  const teeth = new THREE.Mesh(mergeAll([teethRow(16, upperAt(1), { r: 0.0045, len: 0.024, vary: 0.9, bend: 0.35 }), teethRow(16, upperAt(-1), { r: 0.0045, len: 0.024, vary: 0.9, bend: 0.35 })]), toothM);
-  const jawTeeth = new THREE.Mesh(mergeAll([teethRow(18, lowerAt(1), { r: 0.0045, len: 0.03, vary: 1.0, bend: 0.3 }), teethRow(18, lowerAt(-1), { r: 0.0045, len: 0.03, vary: 1.0, bend: 0.3 })]), toothM);
-  body.add(teeth); jaw.add(jawTeeth);
-  // eyes: dark, wet, kind... then black, wider, and they never blink
-  const eyeM = new THREE.MeshStandardMaterial({ color: 0x1a1008, roughness: 0.04, metalness: 0.2, emissive: 0x000000 });
-  const eyes = [];
-  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.02, 16, 12), eyeM); e.position.set(s * 0.16, 0.012, 0.7); e.scale.set(0.6, 1, 1.2); body.add(e); eyes.push(e); }
-  return { grp, body, mat, jaw, teeth, jawTeeth, eyes, eyeM, pos: V(), dir: V(), u: mat.userData.u, toothU: toothM.userData.u };
-})();

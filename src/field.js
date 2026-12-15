@@ -7,7 +7,7 @@ import { THREE, U, NOISE_GLSL } from './core.js';
 // creature frame: origin O (under where you stand when it wakes), forward F (the way you were facing)
 export const LV = {
   uBreath: { value: 0 }, uHeave: { value: 0 }, uHead: { value: 0 }, uRoll: { value: 0 },
-  uMouth: { value: 0 }, uClose: { value: 0 }, uSkin: { value: 0 }, uReveal: { value: 0 }, uSeam: { value: 0 }, uThroat: { value: 0 }, uPores: { value: 0 },
+  uMouth: { value: 0 }, uClose: { value: 0 }, uSkin: { value: 0 }, uReveal: { value: 0 }, uSeam: { value: 0 }, uThroat: { value: 0 }, uPores: { value: 0 }, uFalling: { value: 0 },
   uLevO: { value: new THREE.Vector2(0, 0) }, uLevF: { value: new THREE.Vector2(0, -1) },
 };
 export const EYE_B = 7.4;                 // eye: this far in front of you, on the slope of the head

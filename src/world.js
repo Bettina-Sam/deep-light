@@ -64,7 +64,7 @@ export function seabedMaterial(customVertex = null, extraUniforms = {}) {
       vec3 levD = levToWorldDir(dC); vLev = lp; vDispY = dC.y;`)
     .replace('#include <begin_vertex>', 'vec3 transformed = position + levD;')
     .replace('#include <project_vertex>', '#include <project_vertex>\n vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-  sh.fragmentShader = `uniform float uTime, uDim, uSkin, uReveal, uMouth, uClose, uSeam, uThroat, uHead, uPores;
+  sh.fragmentShader = `uniform float uTime, uDim, uSkin, uReveal, uMouth, uClose, uSeam, uThroat, uHead, uPores, uFalling;
     varying vec2 vLev; varying float vDispY; varying vec3 vWP;\n` + NOISE_GLSL + `
     vec3 bumpN(vec3 sp, vec3 sn, float h){ vec3 sx = dFdx(sp), sy = dFdy(sp); vec3 r1 = cross(sy, sn), r2 = cross(sn, sx);
       float det = dot(sx, r1); vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2); return normalize(abs(det) * sn - grad); }
@@ -90,7 +90,7 @@ export function seabedMaterial(customVertex = null, extraUniforms = {}) {
       float lingering = smoothstep(0.45, 0.75, fbm(wq * 0.55 + 7.0)) * (1.0 - eg * 0.6);              // sand stays in the creases
       gSkin = uSkin * smoothstep(uReveal, uReveal - 5.0, rr + (fbm(lp * 0.3) - 0.5) * 7.0) * (1.0 - 0.75 * lingering);
       vec2 q = vec2(lp.x / ${MOUTH_L.toFixed(2)}, lp.y / ${MOUTH_W.toFixed(2)}); float rho = length(q);
-      gFlesh = max(uMouth * smoothstep(0.97, 0.86, rho), gl_FrontFacing ? 0.0 : 1.0);
+      gFlesh = max(uMouth * smoothstep(0.97, 0.86, rho), gl_FrontFacing ? 0.0 : 1.0 - uFalling);   // while you fall, its underside is just rock
       float rug = sin(atan(q.y, q.x) * 26.0 + fbm(lp * 0.8) * 4.0) * 0.5 + 0.5;                       // throat folds
       vec3 flesh = mix(vec3(0.32,0.05,0.07), vec3(0.75,0.25,0.26), rug * 0.6 + 0.2 * vnoise(lp * 3.0));
       vec3 col = mix(sand, hide, gSkin);
