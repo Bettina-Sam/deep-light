@@ -1,8 +1,21 @@
 # Deep Light
 
-A deep-sea horror dive (about two minutes, then credits) in WebXR. It runs in the Meta Quest browser, on phones and on laptops, from a single HTML file with no build step.
+A 60-second deep-sea horror dive in WebXR, credits included. It runs in the Meta Quest browser, on phones and on laptops. There is no build step: it is plain HTML plus ES modules, with three.js loaded from a CDN.
 
-You are a diver, 812 metres down. It starts with glowing jellyfish and a whale made of light. Then your torch fails, and things come out of the dark: an anglerfish, a shark that goes for a bite, a kraken, a reef that looks like rescue, a voice on the radio telling you to swim up, and the eye. Every attack turns to find your face.
+You are a diver, 812 metres down. Everything that lives here is running from something. Only at the end do you find out what: the seabed you have been standing on all along.
+
+| Time | Scene |
+|---|---|
+| 0–7 s | Glowing jellyfish, fish, kelp, a whale made of light |
+| 7–13 s | The whale stops and looks at you; the dolphin turns into something with teeth; the fish flee |
+| 13–20 s | The torch fails, an anglerfish in the dark, the other diver is yanked away. Radio: "Stay quiet. It can hear you." |
+| 20–28 s | A shark circles, charges and bites, then senses something below and flees |
+| 28–36 s | Kraken tentacles; one coils your wrist, a parasite lands on your hand; the kraken looks at the seabed and flees |
+| 36–43 s | The beautiful lie: a breathing reef, a light from above. Radio: "Swim up! We've found you!" |
+| 43–57 s | The seabed wakes: an eye opens and locks on, the Leviathan rolls over, the mouth of tooth rings, swallowed |
+| 57–60 s | Credits, then WATCH AGAIN (resets everything) |
+
+A dive gauge on your left wrist shows depth, O2, heartbeat, torch battery, sonar, radio signal and warnings. All of it is a fictional simulation.
 
 ## Run it
 - **Hosted (needed for Quest and phones):** import this repo on [vercel.com/new](https://vercel.com/new) with the framework preset set to **Other**, then deploy. WebXR and phone tilt only work over https.
@@ -16,9 +29,14 @@ You are a diver, 812 metres down. It starts with glowing jellyfish and a whale m
 | Laptop | drag | WASD / arrow keys | click a jellyfish |
 
 ## Rehearsal shortcuts (laptop)
-- Keys **1–9** and **0** jump to a scene. **R** restarts and **F** goes fullscreen.
-- `?t=52` starts at the shark.
-- `?t=58.7&hold` freezes time at that moment, which is useful for screenshots.
+- Keys **1–9** jump to a scene. **R** restarts and **F** goes fullscreen.
+- `?t=46` starts at that second.
+- `?t=48.6&hold` freezes time at that moment; add `&clean` to hide the gauge and HUD for screenshots.
 
-## Safety
+## Files
+`src/core.js` (timeline, renderer, helpers) · `world.js` (the seabed, reef and rocks) · `life.js` (jellies, fish, whale, dolphin) · `predators.js` (angler, diver, shark) · `kraken.js` · `leviathan.js` (eye, lure, maw) · `hud.js` (wrist gauge, torch, credits) · `audio.js` (every sound is synthesised) · `main.js` (input, XR, frame loop).
+
+## Comfort and safety
+The view is always yours: the world moves, but the camera is never shaken or turned for you. There are no strobes. **EXIT VR** works at any time, and the microphone is never used.
+
 Intense content: sudden scares, total darkness and loud sounds. It is not suitable for anyone with a heart condition, epilepsy or a fear of deep water. Volunteers should be seated or standing still with a spotter, and can take the headset off at any time.
