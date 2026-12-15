@@ -285,7 +285,7 @@ function frame() {
   if (t < T.CALM) { dimT = 1; reefMusic = 0.5; }
   else if (t < T.PRED) { dimT = 0.9; dread = 0.35 + 0.3 * smooth(T.CALM, T.TUG, t); }
   else if (t < T.LURE) { dimT = 0.75; dread = 0.85; }
-  else if (t < T.FALL) { dimT = 0.55; dread = 0.3; reefMusic = 0.6 * (1 - smooth(T.LURE_NEAR, T.ANG_REVEAL, t)); }   // the lie: hope, briefly
+  else if (t < T.FALL) { const d = smooth(T.LURE, T.LURE + 1.6, t); dimT = 0.55 - 0.5 * d; dread = 0.3 + 0.6 * smooth(T.LURE_NEAR, T.ANG_REVEAL, t); reefMusic = 0.6 * (1 - smooth(T.LURE_NEAR, T.ANG_REVEAL, t)); }   // the lights go out; follow the little light
   else if (t < T.LAND) { dimT = 0.55 * (1 - smooth(T.FALL + 0.5, T.LAND - 1.2, t)) + 0.01; dread = 1; }            // falling into the dark
   else if (t < T.BREATHE) { dimT = 0.3; dread = 1; }
   else if (t < T.SWALLOW) {

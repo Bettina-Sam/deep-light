@@ -18,9 +18,9 @@ export const T = {
   // 4b · the arm on your wrist belongs to a kraken: it rises in front of you and stares (red eyes), then the shark scares it off
   KRAKEN: 16.0, KBODY: 16.7, K_STARE: 17.9, K_FLEE: 19.6, K_GONE: 21.6,
   // 5 · the shark (your torch stutters as it charges)
-  PRED: 18.4, P_CIRCLE: 20.8, P_CHARGE: 23.4, P_BITE: 24.7, P_FLEE: 25.3, PRED_END: 28.4, FISH_FLEE: 20.8, TORCH_FAIL: 22.9, TORCH_BACK: 25.4,
+  PRED: 18.4, P_CIRCLE: 18.4, P_SWING: 22.4, P_CHARGE: 24.0, P_BITE: 25.0, P_FLEE: 26.0, PRED_END: 28.6, FISH_FLEE: 18.8, TORCH_FAIL: 23.8, TORCH_BACK: 26.3,
   // 6 · the light that is not the surface
-  LURE: 25.6, RADIO: 26.6, LURE_NEAR: 29.2, ANG_REVEAL: 30.6, ANG_LUNGE: 32.2, ANG_FLEE: 33.0,
+  LURE: 26.4, RADIO: 27.0, LURE_NEAR: 29.0, ANG_REVEAL: 30.2, ANG_LUNGE: 31.9, ANG_SNAP: 32.45, ANG_FLEE: 33.0,
   // 7 · the seabed gives way: you fall, deep, into the dark, and land on something
   FALL: 32.6, LAND: 36.3,
   // 8 · the Leviathan
@@ -29,7 +29,7 @@ export const T = {
   // credits
   CREDITS: 57.5, AGAIN: 60.0, LOOP: 150,
 };
-export const SCENES = [['The beautiful ocean', 0], ['The mantas', 5.0], ['On your hand', 9.6], ['The kraken', 15.6], ['The shark', 20.4], ['The light', 25.4],
+export const SCENES = [['The beautiful ocean', 0], ['The mantas', 5.0], ['On your hand', 9.6], ['The kraken', 15.6], ['The shark', 21.8], ['The light', 26.2],
   ['The fall', 32.0], ['The seabed', 36.4], ['The eye', 40.6], ['Swallowed', 48.4]];
 
 // =====================================================================

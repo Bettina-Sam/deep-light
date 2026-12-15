@@ -50,7 +50,7 @@ export const pred = (() => {
   const mem = (n) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3 * 3), 3)); const idx = [];
     for (let i = 0; i < n - 1; i++) for (let r = 0; r < 2; r++) { const a = r * n + i, b = a + 1, c = a + n, d = c + 1; idx.push(a, c, b, b, c, d); } g.setIndex(idx); const m = new THREE.Mesh(g, memM); m.frustumCulled = false; body.add(m); return m; };
   const memU = mem(17), memL = mem(17);
-  return { grp, body, mat, jaws, upper, lower, lowerArch, upperC, lowerC, memU, memL, pos: V(), dir: V(), u: mat.userData.u, phase: 0, circleC: V(), ang: 0 };
+  return { grp, body, mat, jaws, upper, lower, lowerArch, upperC, lowerC, memU, memL, pos: V(), dir: V(), u: mat.userData.u, phase: 0, circleC: V(), ang: 0, prev: V(), p0: V(), p1: V(), p2: V(), bite: V(), jaw: 0 };
 })();
 // skin from a jaw arch (in its group's frame) back to an anchor arch on the body: three rows, middle one sags
 const _mp = V(), _mq = V();
@@ -66,48 +66,63 @@ function stretchMembrane(m, curve, grpObj, anchorZ, anchorY, anchorW, sag) {
   pos.needsUpdate = true; m.geometry.computeVertexNormals(); m.geometry.computeBoundingSphere();
 }
 export function updatePred(dt, t, now) {
-  const p0 = t - T.PRED, vis = S.running && p0 > 0 && t < T.PRED_END;
+  const vis = S.running && t > T.PRED && t < T.PRED_END;
   pred.grp.visible = vis; if (!vis) return;
-  const P = pred;
-  once('predIn', () => {          // first seen crossing far off, at the edge of the blue, across your view
-    P.pos.copy(S.head).addScaledVector(S.fwdFlat, 22).addScaledVector(S.rightFlat, -16); P.pos.y = 3.5;
-    P.dir.copy(S.rightFlat); SND.groan(P.grp, 0.35, 1.4);
-  });
-  let speed = 3.2, target = null, turn = 1.2;
-  if (t < T.P_CIRCLE) { target = tA.copy(P.pos).addScaledVector(P.dir, 5); target.y = 3.2; }
-  else if (t < T.P_CHARGE) {
-    once('predCircle', () => { P.circleC.copy(S.head).setY(0); P.ang = Math.atan2(P.pos.x - S.head.x, P.pos.z - S.head.z); SND.whoosh(P.grp, 0.5, 1.6); });
-    // circles you at eight metres, passing through your line of sight
-    // the orbit is phased to your gaze so that, wherever you face, it swings round in front of you as it turns to charge
-    const want = Math.atan2(S.fwdFlat.x, S.fwdFlat.z) - (T.P_CHARGE - t) * 0.42;
-    let dA = want - P.ang; dA = Math.atan2(Math.sin(dA), Math.cos(dA)); P.ang += dt * 0.42 + dA * Math.min(dt * 0.8, 1);
-    const R = 8 - smooth(T.P_CIRCLE, T.P_CHARGE, t) * 2;
-    target = tA.set(S.head.x + Math.sin(P.ang) * R, 2.2, S.head.z + Math.cos(P.ang) * R); speed = 4;
+  const P = pred, X = P.pos;
+  // 1 · it appears twenty metres out at your height, and circles, closing in (the motion of the original dive)
+  once('predIn', () => { P.ang = Math.atan2(-S.fwdFlat.z, -S.fwdFlat.x); X.set(S.head.x + Math.cos(P.ang) * 20, S.head.y - 0.3, S.head.z + Math.sin(P.ang) * 20); P.prev.copy(X); SND.groan(P.grp, 0.35, 1.4); });
+  P.prev.copy(X);
+  const turn = () => { P.dir.copy(S.fwdFlat); P.p0.copy(X); P.p2.copy(S.head).addScaledVector(S.fwdFlat, 11); P.p2.y = S.head.y - 0.1;
+    P.p1.copy(P.p0).lerp(P.p2, 0.5).addScaledVector(tB.subVectors(P.p0, S.head).setY(0).normalize(), 6); };
+  if (t >= T.P_CHARGE) once('predTurn', turn);                 // also when jumping straight to the charge
+  let swim = 7, face = false, thrash = 0, jaw = 0;
+  if (t < T.P_SWING) {
+    P.ang += dt * 0.5; const r = 20 - 13 * smooth(T.PRED, T.P_SWING, t);
+    X.set(S.head.x + Math.cos(P.ang) * r, S.head.y - 0.3 + Math.sin(now * 0.7) * 0.25, S.head.z + Math.sin(P.ang) * r);
+    if (t > T.PRED + 1) once('predCircle', () => SND.whoosh(P.grp, 0.5, 1.6));
+  } else if (t < T.P_CHARGE) {
+    // 2 · it swings wide and lines up in front of you, wherever you are looking
+    once('predTurn', turn);
+    const u = smooth(T.P_SWING, T.P_CHARGE, t), k = 1 - u;
+    steer(P.dir, 1.4, dt); P.p2.copy(S.head).addScaledVector(P.dir, 11); P.p2.y = S.head.y - 0.1;
+    X.set(0, 0, 0).addScaledVector(P.p0, k * k).addScaledVector(P.p1, 2 * k * u).addScaledVector(P.p2, u * u);
+  } else if (t < T.P_BITE) {
+    // 3 · CHARGE: straight at your face, accelerating the whole way; you cannot turn away from it
+    once('predCharge', () => { SND.silence(0.5, 0.1); SND.noiseHit({ dur: 1.2, f: 250, f2: 1800, q: 0.8, vol: 0.8, at: P.grp }); SND.braam(0.8); SND.roar(P.grp, 0.7, 1.3, 1.2); buzz(0.5, 300); });
+    const u = (t - T.P_CHARGE) / (T.P_BITE - T.P_CHARGE), e = u * u * u;
+    steer(P.dir, 3.5, dt); P.p2.copy(S.head).addScaledVector(P.dir, 11); P.p2.y = S.head.y - 0.1;
+    tB.copy(S.head).addScaledVector(P.dir, 3.5); tB.y = S.head.y - 0.55;
+    X.copy(P.p2).lerp(tB, e); swim = 20; face = true;
+    jaw = smooth(T.P_BITE - 0.5, T.P_BITE - 0.05, t);
   } else if (t < T.P_FLEE) {
-    once('predCharge', () => { SND.silence(0.6, 0.15); SND.roar(P.grp, 0.6, 1.3, 1.2); buzz(0.5, 300); });
-    target = tA.copy(S.head); target.y -= 0.25; speed = 9; turn = 4;
+    // 4 · at your face: it thrashes, head whipping side to side, jaws slinging out and snapping, again, again
+    steer(P.dir, 3.5, dt); const k = (t - T.P_BITE) / (T.P_FLEE - T.P_BITE);
+    tB.copy(S.head).addScaledVector(P.dir, 3.5 - 0.3 * Math.abs(Math.sin(k * Math.PI * 3))); tB.y = S.head.y - 0.55 + Math.sin(now * 23) * 0.05;
+    tB.addScaledVector(S.rightFlat, Math.sin(now * 17) * 0.18);
+    X.lerp(tB, Math.min(dt * 14, 1)); swim = 26; face = true; thrash = 1 - smooth(T.P_FLEE - 0.2, T.P_FLEE, t);
+    jaw = Math.pow(0.5 + 0.5 * Math.cos(k * Math.PI * 6), 0.6);
+    for (let n = 0; n < 3; n++) if (k > (n * 2 + 1) / 6) once('predSnap' + n, () => {
+      SND.thump(70 - n * 8, 1, 0.3); SND.noiseHit({ dur: 0.12, f: 2600, q: 2, vol: 0.95, at: P.grp }); buzz(1, 220); S.flash = 0.6 + n * 0.2;
+      tA.copy(S.head).addScaledVector(P.dir, 0.9); spawnBurst(tA, 0xdff6ff, 90, 1.5, 0.05, 1.8, 0.8);
+    });
   } else {
-    once('predFlee', () => { SND.whoosh(P.grp, 0.9, 1.4); SND.subBoom(0.5); S.shake = 0.6; });
-    // it senses what is under the sand, and bolts: down, banking, gone
-    target = tA.copy(P.pos).addScaledVector(P.dir, 4).add(tB.copy(S.head).sub(P.pos).setY(0).normalize().multiplyScalar(-6)); target.y = 9; speed = 11; turn = 2.6;
+    // 5 · it rips away over your head and is gone into the blue behind you
+    once('predGone', () => { P.bite.copy(X); SND.whoosh(P.grp, 1, 1.4); SND.subBoom(0.5); });
+    const u = smooth(T.P_FLEE, T.PRED_END - 0.2, t);
+    tB.copy(S.head).addScaledVector(P.dir, -12).add(tC.set(0, 4.5, 0));
+    X.copy(P.bite).lerp(tB, u); X.y += Math.sin(u * Math.PI) * 1.6; swim = 12;
   }
-  tB.copy(target).sub(P.pos).normalize(); P.dir.lerp(tB, Math.min(dt * turn, 1)).normalize();
-  P.pos.addScaledVector(P.dir, speed * dt);
-  // never into your face: the bite happens at arm's length
-  const dh = P.pos.distanceTo(S.head), snout = 3.3;
-  if (t < T.P_FLEE && dh < snout + 1.0) P.pos.addScaledVector(tC.copy(P.pos).sub(S.head).normalize(), snout + 1.0 - dh);
-  P.grp.position.copy(P.pos); P.grp.lookAt(tC.copy(P.pos).add(P.dir));
-  P.body.rotation.z = THREE.MathUtils.lerp(P.body.rotation.z, clamp(-tB.cross(P.dir).y * 4, -0.6, 0.6), Math.min(dt * 2, 1));
-  P.phase += dt * (2.2 + speed * 0.55); P.u.uSwim.value = P.phase; P.u.uAmp.value = 0.22 + speed * 0.018;
-  // the jaw: slung forward and down, the lower jaw drops, snaps shut
-  const bite = smooth(T.P_BITE - 0.7, T.P_BITE - 0.1, t) * (1 - smooth(T.P_BITE + 0.15, T.P_BITE + 0.9, t));
-  const snap = t > T.P_BITE ? smooth(T.P_BITE, T.P_BITE + 0.12, t) : 0;
-  P.jaws.position.set(0, -0.22 - bite * 0.3, 1.85 + bite * 0.95);
-  P.jaws.rotation.x = bite * 0.25;
-  P.lower.rotation.x = bite * 0.95 * (1 - snap * 0.9);
+  P.grp.position.copy(X);
+  tB.subVectors(X, P.prev);
+  if (face) P.grp.lookAt(tC.copy(S.head).setY(S.head.y + 0.25)); else if (tB.lengthSq() > 1e-6) P.grp.lookAt(tC.copy(X).add(tB));
+  P.body.rotation.set(-jaw * 0.18 + thrash * 0.06 * Math.sin(now * 11), thrash * 0.16 * Math.sin(now * 19), thrash * 0.14 * Math.sin(now * 13));
+  P.phase += dt * swim; P.u.uSwim.value = P.phase; P.u.uAmp.value = face ? 0.12 + thrash * 0.18 : 0.26;
+  // the jaws sling out of the head and down; the lower jaw drops
+  P.jaws.position.set(0, -0.22 - jaw * 0.3, 1.85 + jaw * 0.95);
+  P.jaws.rotation.x = jaw * 0.25;
+  P.lower.rotation.x = jaw * 1.0;
   stretchMembrane(P.memU, P.upperC, P.upper, 1.55, -0.16, 0.3, 0.02);
-  stretchMembrane(P.memL, P.lowerC, P.lowerArch, 1.25, -0.42, 0.3, -0.05 - bite * 0.08);
-  if (t > T.P_BITE) once('predSnap', () => { SND.thump(70, 1, 0.3); SND.noiseHit({ dur: 0.12, f: 2500, q: 2, vol: 0.9, at: P.grp }); buzz(1, 200); S.flash = 0.5; });
+  stretchMembrane(P.memL, P.lowerC, P.lowerArch, 1.25, -0.42, 0.3, -0.05 - jaw * 0.08);
 }
 
 // =====================================================================
@@ -126,9 +141,10 @@ export const angler = (() => {
     const skull = smooth(-0.15, 0.45, z);
     return { w, h: h * 0.9, hb: h * 0.85 * (1 - skull * 0.88) + 0.02, y: 0.05 * headK + 0.06 * skull, sq: 2.0 };
   });
-  countershade(g, 0x1c1512, 0x2c201c, -0.5, 0.5);
-  const mat = skinMat({ axis: 'x', zHead: Z1, zTail: Z0, amp: 0.05, waves: 0.6, detail: 4, relief: 0.05, rough: 0.8,
+  countershade(g, 0x0c0908, 0x1a1311, -0.5, 0.5);
+  const mat = skinMat({ axis: 'x', zHead: Z1, zTail: Z0, amp: 0.05, waves: 0.6, detail: 4, relief: 0.07, rough: 0.42,
     extraFrag: 'diffuseColor.rgb *= 0.75 + 0.5 * smoothstep(0.3, 0.7, vnoise(vOP.xy * 18.0 + vOP.z * 9.0));' });
+  mat.side = THREE.DoubleSide;   // the skull is an open shell over the mouth: its underside is the roof of the mouth
   inner.add(new THREE.Mesh(g, mat));
   // mouth: a dark cavern; upper jaw fixed, lower jaw hinged far back and jutting past the upper
   // inside: a wet throat cavern (seen only from the front, through the gape), ridged with gill arches
@@ -137,7 +153,7 @@ export const angler = (() => {
   const cav = new THREE.Mesh(cavG, mouthM); cav.scale.set(1.15, 0.62, 1.05); cav.position.set(0, -0.22, 0.15); inner.add(cav);
   const lower = new THREE.Group(); lower.position.set(0, -0.15, -0.05); inner.add(lower);
   const lg = bodyGeo(0, 1.12, 24, 24, s => { const k = 1 - Math.pow(s, 2.2) * 0.35; return { w: 0.72 * k, h: 0.06, hb: 0.38 * (1 - s * 0.5), y: 0, sq: 2.3 }; });
-  countershade(lg, 0x1c1512, 0x2c201c); lower.add(new THREE.Mesh(lg, mat));
+  countershade(lg, 0x0c0908, 0x241614); lower.add(new THREE.Mesh(lg, mat));
   const lipC = (w, z0, z1, y) => { const pts = []; for (let i = 0; i <= 20; i++) { const a = -Math.PI / 2 + i / 20 * Math.PI; pts.push(V(Math.sin(a) * w, y, z0 + Math.cos(a) * (z1 - z0))); } return new THREE.CatmullRomCurve3(pts); };
   const upC = lipC(0.66, 0.2, 0.98, -0.1), loC = lipC(0.7, 0.25, 1.12, 0.02);
   const glass = new THREE.MeshPhysicalMaterial({ color: 0xe8f4ff, roughness: 0.1, transmission: 0.0, transparent: true, opacity: 0.88, emissive: 0x1a2830, clearcoat: 1 });
@@ -168,28 +184,32 @@ export const angler = (() => {
   const NC = 10, cheekG = new THREE.BufferGeometry(); cheekG.setAttribute('position', new THREE.BufferAttribute(new Float32Array(2 * NC * 3 * 3), 3));
   { const idx = []; for (let side = 0; side < 2; side++) for (let i = 0; i < NC - 1; i++) for (let r = 0; r < 2; r++) { const a = side * NC * 3 + r * NC + i, b = a + 1, c = a + NC, d = c + 1; idx.push(a, c, b, b, c, d); } cheekG.setIndex(idx); }
   const cheeks = new THREE.Mesh(cheekG, cheekM); cheeks.frustumCulled = false; inner.add(cheeks);
-  return { grp, inner, lower, esca, halo, halo2, upC, loC, cheeks, u: mat.userData.u, pos: V(), dir: V(), start: V() };
+  return { grp, inner, lower, esca, halo, halo2, upC, loC, cheeks, u: mat.userData.u, pos: V(), dir: V(), start: V(), anchor: V(), anchorY: 0 };
 })();
 export function updateAngler(dt, t, now) {
-  const a0 = t - T.LURE, vis = S.running && a0 > 0 && t < T.ANG_FLEE + 3.5;
+  const vis = S.running && t > T.LURE && t < T.LAND;
   angler.grp.visible = vis; if (!vis) return;
   const A = angler;
-  once('lureIn', () => {   // high and ahead: exactly where a rescue light would be
-    A.start.copy(S.head).addScaledVector(S.fwdFlat, 24); A.start.y = 12; A.pos.copy(A.start); SND.radioStatic(0.4, 0.4);
-  });
-  // the "rescue light" approaches; only the lure's own glow lights the face, and only at the end
-  const near = smooth(T.LURE, T.ANG_REVEAL, t), lunge = smooth(T.ANG_LUNGE - 0.3, T.ANG_LUNGE + 0.35, t), flee = smooth(T.ANG_FLEE, T.ANG_FLEE + 2.4, t);
-  tA.copy(S.head).addScaledVector(tB.copy(A.start).sub(S.head).setY(0).normalize(), 5.2 - lunge * 2.6);
-  tA.y = S.head.y + 0.6 - lunge * 0.4;
-  A.pos.lerpVectors(A.start, tA, near * near * (3 - 2 * near));
-  if (flee > 0) A.pos.add(tC.copy(A.pos).sub(S.head).setY(0).normalize().multiplyScalar(flee * flee * 14)).add(tD.set(0, flee * flee * 9, 0));
-  A.pos.x += Math.sin(now * 0.7) * 0.25 * (1 - near); A.pos.y += Math.sin(now * 0.9) * 0.2;
+  // the motion of the original dive: it hangs in front of you in the dark and follows your gaze; you only see the light
+  once('lureIn', () => { A.dir.copy(S.fwdFlat); A.anchor.copy(S.head); A.anchorY = S.head.y; SND.radioStatic(0.4, 0.4); SND.thump(40, 0.6, 1.5); });
+  const lunge = smooth(T.ANG_LUNGE, T.ANG_SNAP, t), after = smooth(T.ANG_SNAP + 0.1, T.ANG_SNAP + 1.4, t);
+  steer(A.dir, t < T.ANG_LUNGE ? 0.9 : 3.5, dt);
+  if (t < T.FALL) { A.anchor.lerp(tA.set(S.head.x, S.head.y, S.head.z), Math.min(dt * 2, 1)); A.anchorY = A.anchor.y; }   // once you fall, it stays where it was
+  // creeps from 12 m to 4.4 m (the lure hangs a little over 2 m in front of its mouth), then the lunge: right into your face
+  const dist = 12 - 7.6 * smooth(T.LURE + 0.6, T.ANG_REVEAL, t) - 2.3 * lunge + 1.2 * after;
+  const shake = lunge * (1 - smooth(T.ANG_SNAP, T.ANG_SNAP + 0.5, t));
+  A.pos.copy(A.anchor).addScaledVector(A.dir, dist);
+  A.pos.y = A.anchorY - 0.45 + 0.15 * lunge;
+  A.pos.add(tC.set(Math.sin(now * 0.9) * 0.2 * (1 - lunge), Math.sin(now * 1.3) * 0.12, 0));
+  A.pos.addScaledVector(S.rightFlat, Math.sin(now * 21) * 0.1 * shake).add(tD.set(0, Math.sin(now * 17) * 0.06 * shake, 0));
   A.grp.position.copy(A.pos);
-  // facing you; the light hangs in front of its mouth, so you only ever see the light
-  A.grp.lookAt(tC.copy(S.head).setY(A.pos.y + (flee > 0 ? 3 : 0)));
-  A.u.uSwim.value += dt * (2 + flee * 6);
-  const gape = smooth(T.ANG_REVEAL, T.ANG_REVEAL + 1.4, t) * 0.45 + lunge * 0.5;
-  A.lower.rotation.x = gape * (1 - flee * 0.8) + Math.sin(now * 2) * 0.02;
+  A.grp.lookAt(tC.set(A.anchor.x, A.pos.y, A.anchor.z));
+  A.inner.rotation.set(-0.25 * lunge * (1 - after) + 0.05 * Math.sin(now * 13) * shake, 0.22 * Math.sin(now * 19) * shake, 0.15 * Math.sin(now * 11) * shake);
+  A.u.uSwim.value += dt * (2 + lunge * 12);
+  // the jaw: shut in the dark; it eases open once you can see it; at the lunge it gapes as wide as it goes, then SNAPS
+  const snapped = t > T.ANG_SNAP ? smooth(T.ANG_SNAP, T.ANG_SNAP + 0.07, t) : 0;
+  const gape = (smooth(T.ANG_REVEAL, T.ANG_REVEAL + 1.2, t) * 0.4 + lunge * 0.75) * (1 - snapped * 0.92) + snapped * after * 0.35;
+  A.lower.rotation.x = gape + Math.sin(now * 2) * 0.02;
   { A.lower.updateMatrix(); const pos = A.cheeks.geometry.attributes.position, NC = 10;
     for (let side = 0; side < 2; side++) for (let i = 0; i < NC; i++) {
       const s = side ? 1 - i / (NC - 1) * 0.34 : i / (NC - 1) * 0.34, o = side * NC * 3;
@@ -201,11 +221,15 @@ export function updateAngler(dt, t, now) {
   // the lure: warm and steady (like a rescue lamp), then a slow lure-like sway; it pulses as it lunges
   const sway = smooth(T.LURE_NEAR, T.ANG_REVEAL, t);
   A.esca.position.x = Math.sin(now * 2.2) * 0.08 * sway; A.esca.position.y = 0.75 + Math.sin(now * 1.7) * 0.05 * sway;
-  A.halo.material.opacity = 0.9 * (1 - flee * 0.9); A.halo2.material.opacity = 0.35 * (1 - near * 0.6) * (1 - flee);
+  const near = smooth(T.LURE, T.ANG_REVEAL, t), dark = smooth(T.FALL + 0.6, T.LAND - 1, t);
+  A.halo.material.opacity = 0.9 * (1 - dark * 0.7); A.halo2.material.opacity = 0.35 * (1 - near * 0.6);
   A.halo2.scale.setScalar(9 * (1 - near * 0.5));
   A.esca.getWorldPosition(lureLight.position); lureLight.color.setHex(0xfff0d0);
-  lureLight.intensity = (4 + 10 * smooth(T.LURE_NEAR, T.ANG_REVEAL, t)) * (1 - flee * 0.95) * (0.92 + 0.08 * Math.sin(now * 9)); lureLight.distance = 9;
+  // the light pulses faster and faster as it comes for you
+  lureLight.intensity = (3 + 5 * smooth(T.LURE_NEAR, T.ANG_REVEAL, t)) * (1 - dark * 0.9) * (0.9 + 0.1 * Math.sin(now * (9 + 30 * lunge))); lureLight.distance = 9;
   if (t > T.LURE_NEAR) once('lureHum', () => { SND.noiseHit({ dur: 2.5, f: 180, f2: 120, q: 8, vol: 0.25, at: A.esca }); });
   if (t > T.ANG_REVEAL) once('angOpen', () => { SND.jawCreak(A.grp, 0.5); SND.groan(A.grp, 0.5, 1.6); });
-  if (t > T.ANG_LUNGE) once('angLunge', () => { SND.roar(A.grp, 0.8, 1.2, 1.0); buzz(0.8, 250); S.flash = 0.35; });
+  if (t > T.ANG_LUNGE) once('angLunge', () => { SND.silence(0.3, 0.05); SND.roar(A.grp, 1, 1.2, 1.0); SND.braam(0.7); buzz(0.9, 300); });
+  if (t > T.ANG_SNAP) once('angSnap', () => { SND.thump(85, 1, 0.25); SND.noiseHit({ dur: 0.16, f: 2600, q: 2, vol: 1, at: A.grp }); buzz(1, 200); S.flash = 0.9;
+    tA.copy(S.head).addScaledVector(A.dir, 0.8); spawnBurst(tA, 0xfff0d0, 110, 1.6, 0.05, 1.6, 0.6); });
 }
