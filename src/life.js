@@ -63,10 +63,10 @@ for (let i = 0; i < JN; i++) {
   jellies.push({ group, bell, core, halo, u, tentacles, size, col, glow: 0, target: 0, lit: false, base: group.position.clone(), ph, off: V(), cw: 0, nextTouch: 0, sink: 0 });
 }
 export let litCount = 0;
-export function resetJellies() { litCount = 0; jellies.forEach(j => { j.lit = false; j.target = 0; j.glow = 0; j.off.set(0, 0, 0); j.cw = 0; j.sink = 0; }); }
+export function resetJellies() { litCount = 0; jellies.forEach(j => { j.lit = false; j.target = 0; j.glow = 0; j.off.set(0, 0, 0); j.nextTouch = 0; j.cw = 0; j.sink = 0; }); }
 export function ignite(i, onChime) {
   const j = jellies[i]; if (j.lit) return;
-  j.lit = true; j.target = 1; litCount++;
+  j.lit = true; j.target = 1; j.glow = 1.6; litCount++;
   j.group.getWorldPosition(tA); spawnBurst(tA, j.col, 70, 1.6, 0.05, 1.6);
   if (onChime) onChime(litCount - 1);
 }
@@ -79,9 +79,17 @@ export function updateJellies(dt, t, now, dim, touch, onTouch, onChime) {
     tC.set(j.base.x, j.base.y + Math.sin(now * 0.45 + j.ph) * 0.25 + lift * (6 + ji % 4 * 2), j.base.z);
     if (j.cw > 0.001) { tB.copy(S.head).addScaledVector(S.fwdFlat, 0.62).addScaledVector(S.rightFlat, ji ? 0.32 : -0.3); tB.y = S.head.y - 0.22 + Math.sin(now * 0.7 + j.ph) * 0.06; tC.lerp(tB, j.cw); }
     j.group.visible = t < T.LAND;
-    j.group.position.copy(tC).add(j.off); j.group.scale.setScalar(1 - 0.45 * j.cw); j.group.rotation.y += dt * 0.15;
+    j.group.position.copy(tC).add(j.off);
+    // Clear the centre for the hunters without hiding the reef behind them.
+    const part = smooth(T.COIL, T.KBODY + 1, t);
+    if (part && t < T.LAND) {
+      tB.subVectors(j.group.position, S.head);
+      const across = tB.dot(S.rightFlat), ahead = tB.dot(S.fwdFlat);
+      if (ahead > 0) j.group.position.addScaledVector(UP, part * 3.4 * (1 - smooth(0.6, 2.8, Math.abs(across))) * smooth(0, 1, ahead));
+    }
+    j.group.scale.setScalar(1 - 0.45 * j.cw); j.group.rotation.y += dt * 0.15;
     j.off.multiplyScalar(1 - Math.min(dt * 0.35, 1));
-    for (let k = 0; k < touch.n; k++) {
+    for (let k = 0; t < T.FALL && k < touch.n; k++) {
       const d = touch.p[k].distanceTo(j.group.position), R = j.size * j.group.scale.x * 1.25 + 0.05;
       if (d < R && t < T.HEAVE) {
         tA.copy(j.group.position).sub(touch.p[k]).normalize(); j.off.addScaledVector(tA, (R - d) + dt * 1.2);

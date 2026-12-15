@@ -111,7 +111,7 @@ export class DynTube {
     this.nSeg = nSeg; this.nRad = nRad;
     const n = (nSeg + 1) * (nRad + 1), pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), aS = new Float32Array(n), aA = new Float32Array(n), idx = [];
     for (let i = 0; i <= nSeg; i++) for (let j = 0; j <= nRad; j++) { aS[i * (nRad + 1) + j] = i / nSeg; aA[i * (nRad + 1) + j] = j / nRad; }
-    for (let i = 0; i < nSeg; i++) for (let j = 0; j < nRad; j++) { const a = i * (nRad + 1) + j, b = a + nRad + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+    for (let i = 0; i < nSeg; i++) for (let j = 0; j < nRad; j++) { const a = i * (nRad + 1) + j, b = a + nRad + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     g.setAttribute('aS', new THREE.BufferAttribute(aS, 1)); g.setAttribute('aA', new THREE.BufferAttribute(aA, 1)); g.setIndex(idx);
     this.m = new THREE.Mesh(g, mat); this.m.frustumCulled = false;
@@ -142,13 +142,15 @@ export function tentacleMat(color = 0x7a2a36, belly = 0xe8b8b0) {
     sh.uniforms.uTime = U.uTime;
     sh.vertexShader = 'attribute float aS, aA; varying float vS, vA;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vS = aS; vA = aA;');
     sh.fragmentShader = `varying float vS, vA; uniform float uTime;\n${NOISE_GLSL}` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      float under = smoothstep(0.32, 0.5, vA) * smoothstep(0.68, 0.5, vA);
-      vec2 cell = vec2(vS * 150.0, (vA - 0.5) * 7.0); vec2 cf = fract(cell) - 0.5; float row = abs(floor(cell.y + 0.5));
-      float sucker = smoothstep(0.42, 0.25, length(cf * vec2(1.0, 1.4))) * step(row, 1.0) * under;
-      float ring = smoothstep(0.12, 0.0, abs(length(cf * vec2(1.0, 1.4)) - 0.3)) * step(row, 1.0) * under;
+      float under = 1.0 - smoothstep(0.115, 0.22, abs(vA - 0.5));
+      vec2 cf = fract(vec2(vS * 26.0, (vA - 0.5) * 6.0)) - 0.5;
+      float radius = length(cf * vec2(1.0, 1.12));
+      float sucker = (1.0 - smoothstep(0.32, 0.43, radius)) * under;
+      float ring = (1.0 - smoothstep(0.045, 0.12, abs(radius - 0.29))) * under;
       float mott = fbm(vec2(vS * 40.0, vA * 6.0));
       diffuseColor.rgb = mix(diffuseColor.rgb * (0.65 + 0.6 * mott), vec3(${new THREE.Color(belly).toArray().map(v => v.toFixed(3)).join(',')}), under * 0.75);
-      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.35, sucker) + ring * 0.15;`);
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.35, sucker) + ring * 0.15;
+      totalEmissiveRadiance += vec3(1.0, 0.16, 0.25) * ring * (0.55 + 0.3 * sin(19.0 * vS - uTime * 4.0));`);
   };
   return m;
 }

@@ -1,7 +1,7 @@
 // Deep Light · the kraken. The tentacle on your wrist is one of its arms. While it holds you, the rest of it
 // comes up out of the sand in front of you: arms first, all around you, then the head, and two big red eyes
 // that look straight at you from three metres away. Then the shark comes, and it is afraid, and it goes.
-import { THREE, scene, U, S, T, rand, smooth, clamp, once, glowSprite, spawnBurst, buzz, NOISE_GLSL, tA, tB, tC, tD, UP, V } from './core.js';
+import { THREE, scene, U, S, T, rand, smooth, clamp, once, steer, glowSprite, spawnBurst, buzz, NOISE_GLSL, tA, tB, tC, tD, UP, V } from './core.js';
 import * as SND from './audio.js';
 import { bodyGeo, countershade, skinMat, DynTube, tentacleMat } from './anatomy.js';
 
@@ -86,7 +86,7 @@ export const kraken = (() => {
   const arms = [];
   for (let i = 0; i < 8; i++) {
     const tube = new DynTube(46, 10, tentacleMat(0xa03040, 0xf0c0b4)); tube.m.visible = false; scene.add(tube.m);
-    arms.push({ tube, base: V(), inward: V(), side: V(), L: rand(3.6, 5.2), r0: rand(0.16, 0.24), ph: rand(0, 6), delay: i * 0.16 + rand(0, 0.25), curl: rand(0.8, 1.3), crown: i >= 6 });
+    arms.push({ tube, base: V(), inward: V(), side: V(), L: rand(5.6, 6.6), r0: rand(0.26, 0.36), ph: rand(0, 6), delay: i * 0.1, curl: rand(0.7, 0.93), crown: i >= 6 });
   }
   return { grp, body, eyes, arms, u: bodyM.userData.u, pos: V(), dir: V(), placed: false };
 })();
@@ -102,8 +102,8 @@ export function updateKraken(dt, t, now) {
     K.pos.copy(S.head).addScaledVector(S.fwdFlat, 4.4); K.pos.y = -4.6;
     const yaw = Math.atan2(S.fwdFlat.x, S.fwdFlat.z);
     K.arms.forEach((a, i) => {
-      if (a.crown) { const sd = i === 6 ? -1 : 1; a.base.copy(K.pos).addScaledVector(S.rightFlat, sd * 0.9).addScaledVector(S.fwdFlat, -0.6); }
-      else { const ang = yaw + (i - 2.5) / 6 * Math.PI * 1.7 + rand(-0.15, 0.15), r = rand(2.6, 3.8); a.base.set(S.head.x + Math.sin(ang) * r, 0, S.head.z + Math.cos(ang) * r); }
+      if (a.crown) { const sd = i === 6 ? -1 : 1; a.base.copy(K.pos).addScaledVector(S.rightFlat, sd * 1.32).addScaledVector(S.fwdFlat, -0.6); }
+      else { const ang = yaw + [-2.3, -1.3, -0.68, 0.68, 1.3, 2.3][i], r = 3.1; a.base.set(S.head.x + Math.sin(ang) * r, 0, S.head.z + Math.cos(ang) * r); }
       a.base.y = 0; a.inward.copy(S.head).sub(a.base).setY(0).normalize(); a.side.crossVectors(UP, a.inward).normalize();
     });
     SND.subBoom(0.6); SND.slither(K.grp, 0.9);
@@ -113,6 +113,22 @@ export function updateKraken(dt, t, now) {
   K.arms.forEach((a, i) => {
     const rise = smooth(T.KRAKEN + a.delay, T.KRAKEN + a.delay + 1.3, t), sink = smooth(T.K_FLEE + a.delay * 0.3, T.K_FLEE + 1.2 + a.delay * 0.3, t);
     if (rise > 0.02) once('kArm' + i, () => { spawnBurst(tA.copy(a.base).setY(0.05), 0xa8b8a8, 45, 1.3, 0.06, 2, 0.8); if (i % 3 === 0) SND.slither(a.tube.m, 0.5); });
+    // The two front arms grow from the crown and unfurl past the eyes.
+    if (a.crown) {
+      const side = i === 6 ? -1 : 1;
+      a.base.copy(K.pos).addScaledVector(K.dir, -0.34).addScaledVector(tC.crossVectors(K.dir, UP), side * 0.46);
+      a.base.y -= 0.55;
+      for (let k = 0; k <= a.tube.nSeg; k++) {
+        const s = k / a.tube.nSeg, curl = s * Math.PI;
+        a.tube.pts[k].copy(a.base)
+          .addScaledVector(tC, side * (1.18 * Math.sin(curl * 0.8) + 0.2 * s * Math.sin(now * 3 + curl)))
+          .addScaledVector(K.dir, -s * (1.1 + 0.48 * Math.sin(now * 2 + a.ph)))
+          .addScaledVector(UP, -0.44 * Math.sin(curl * 2) + 2.38 * s * s);
+      }
+      a.tube.ref.copy(K.dir);
+      a.tube.update(s => 0.31 * (1 - s) + 0.018);
+      return;
+    }
     const n = a.tube.nSeg, ds = 1 / n, reach = smooth(T.K_STARE, T.TUG, t) * (1 - sink) * 0.6;
     let cx = 0, cy = 0;
     for (let k = 0; k <= n; k++) {
@@ -125,15 +141,22 @@ export function updateKraken(dt, t, now) {
     a.tube.update(s => a.r0 * (Math.pow(1 - s, 0.85) * 0.94 + 0.06) * (1 + 0.06 * Math.sin(now * 3 + s * 14 + a.ph)));
   });
   // ---- the body: rises slowly, sand pouring off it; leans in to look at you; then drops away
+  steer(K.dir, 1.6, dt);
   const up = smooth(T.KBODY, T.K_STARE, t), lean = smooth(T.K_STARE, T.TUG, t) * (1 - flee);
   tA.copy(S.head).addScaledVector(K.dir, 4.4 - lean * 1.1); tA.y = THREE.MathUtils.lerp(-4.6, S.head.y - 0.35, up) - flee * flee * 6;
   tA.addScaledVector(K.dir, flee * 2.5);
-  K.pos.lerp(tA, Math.min(dt * 3, 1)); K.grp.position.copy(K.pos);
+  K.pos.lerp(tA, Math.min(dt * 5, 1)); K.grp.position.copy(K.pos);
   K.grp.lookAt(tB.copy(S.head).setY(K.pos.y)); K.body.rotation.z = Math.sin(now * 0.6) * 0.05; K.body.rotation.x = -0.1 * lean + Math.sin(now * 0.45) * 0.04;
   const br = 1 + 0.035 * Math.sin(now * 1.3); K.body.scale.set(br, 1 + 0.02 * Math.sin(now * 1.3 + 1), br);   // it breathes through the mantle
   if (t > T.KBODY) once('kBody', () => { SND.groan(K.grp, 0.9, 0.8); SND.rockGrind(K.grp, 0.6, 2.5); spawnBurst(tB.copy(K.pos).setY(0.1), 0x9aaa9a, 140, 2.2, 0.08, 2.6, 1.1); buzz(0.6, 500); });
   if (t > T.K_STARE) once('kStare', () => { SND.braam(0.55); SND.groan(K.grp, 0.7, 0.6); buzz(0.5, 300); });
   if (t > T.K_FLEE) once('kFlee', () => { SND.whoosh(K.grp, 0.9, 1.4); SND.subBoom(0.5); spawnBurst(tB.copy(K.pos).setY(0.2), 0x9aaa9a, 160, 2.6, 0.09, 2.4, 0.9); });
+  if (t >= T.TUG) once('kWhip', () => {
+    SND.whoosh(K.grp, 0.55, 0.46);
+    SND.noiseHit({ f: 1250, f2: 110, dur: 0.42, vol: 0.48, delay: 0.27 });
+    buzz(0.45, 140);
+  });
+  K.body.position.z = 0.52 * smooth(T.TUG, T.TUG + 0.32, t) * (1 - smooth(T.TUG + 0.36, T.TUG + 1.24, t));
   // ---- the eyes: they find you and stay on you; they glow brighter as it leans in, pupils squeeze to slits
   const stare = smooth(T.KBODY + 0.6, T.K_STARE + 0.4, t) * (1 - flee * 0.7);
   K.eyes.forEach(e => {

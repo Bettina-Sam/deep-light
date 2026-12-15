@@ -83,6 +83,7 @@ function restart(at = 0) {
   [whale.grp, angler.grp, pred.grp, parasite.grp, coil.m].forEach(o => { o.visible = false; });
   lureLight.intensity = levLight.intensity = fillLight.intensity = throatLight.intensity = 0;
   credits.m.visible = again.m.visible = false; credits.m.material.opacity = 0; againHtml.hidden = true; againDwell = 0;
+  dwell = 0; dwellTarget = -1; hovering = false;
   nextBreath = t + 1; breathIn = true; nextHB = 0; nextBeep = 0; nextPing = t + 2.5; cardLine = ''; cardLineUntil = 0;
   if (t > T.BREATHE - 1) { rig.position.set(0, 0, 0); }
   if (t >= T.LAND) setAbyss(true);
@@ -95,6 +96,13 @@ againHtml.onclick = watchAgain;
 // =====================================================================
 const raycaster = new THREE.Raycaster(), tM = new THREE.Matrix4();
 function hitFrom(origin, dir) { raycaster.set(origin, dir); raycaster.far = 30; const h = raycaster.intersectObjects(hitMeshes, false)[0]; return h ? h.object.userData.jelly : -1; }
+const pointer = new THREE.Vector2(), fingerOrigin = V(), fingerDir = V();
+let hovering = false;
+function lightAlong(origin, direction) {
+  if (!S.running || S.t >= T.FALL) return;
+  const j = hitFrom(origin, direction);
+  if (j >= 0) ignite(j, chimeFor);
+}
 const chimeFor = i => SND.chime(i);
 const controllers = [], grips = [], hands = [];
 [0, 1].forEach(i => {
@@ -103,7 +111,7 @@ const controllers = [], grips = [], hands = [];
   c.addEventListener('selectstart', () => {
     tM.identity().extractRotation(c.matrixWorld); c.getWorldPosition(tA); tB.set(0, 0, -1).applyMatrix4(tM);
     if (again.m.visible) { raycaster.set(tA, tB); if (raycaster.intersectObject(again.m)[0]) { watchAgain(); return; } }
-    const j = hitFrom(tA, tB); if (j >= 0) ignite(j, chimeFor);
+    lightAlong(tA, tB);
   });
   c.addEventListener('connected', e => { c.userData.side = e.data.handedness; c.userData.hand = !!e.data.hand; c.children[0].visible = !e.data.hand; });
   c.addEventListener('disconnected', () => { c.userData.side = null; });
@@ -123,14 +131,18 @@ import('three/addons/webxr/XRControllerModelFactory.js').then(({ XRControllerMod
 let yaw = 0, pitch = 0, dragging = false, moved = 0, lx = 0, ly = 0;
 const el = renderer.domElement, keys = {};
 el.addEventListener('pointerdown', e => { dragging = true; moved = 0; lx = e.clientX; ly = e.clientY; el.setPointerCapture(e.pointerId); });
+el.addEventListener('pointerleave', () => { hovering = false; });
+el.addEventListener('pointercancel', () => { hovering = dragging = false; });
 el.addEventListener('pointermove', e => {
+  hovering = !dragging && e.pointerType === 'mouse';
+  pointer.set(2 * e.clientX / innerWidth - 1, 1 - 2 * e.clientY / innerHeight);
   if (!dragging) return; const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
   yaw += dx * 0.004; if (!gyro) pitch = clamp(pitch + dy * 0.004, -1.35, 1.35);
 });
 el.addEventListener('pointerup', e => {
   dragging = false; if (moved >= 8) return;
   raycaster.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera);
-  const h = raycaster.intersectObjects(hitMeshes, false)[0]; if (h && S.t < T.HEAVE) ignite(h.object.userData.jelly, chimeFor);
+  lightAlong(raycaster.ray.origin, raycaster.ray.direction);
 });
 addEventListener('keydown', e => {
   keys[e.code] = true;
@@ -187,7 +199,7 @@ if (window.isSecureContext && navigator.xr) navigator.xr.isSessionSupported('imm
 const HEMI_SKY = hemi.color.clone(), HEMI_GND = hemi.groundColor.clone(), SUN_C = sun.color.clone();
 const RED_SKY = new THREE.Color(0xb02414), RED_GND = new THREE.Color(0x2a0402), RED_BG = new THREE.Color(0x1c0202);
 // pre-compile every shader so nothing stutters on the Quest when a creature first appears
-const LATE = [whale.grp, kraken.grp, ...kraken.arms.map(a => a.tube.m), angler.grp, pred.grp, parasite.grp, coil.m, vhand.grp, lids, eye.grp, sandFall.p, debris.im, spines.im, jaw2.grp, jaw2.stalk.m, ...lipTeeth.ims, credits.m, again.m];
+const LATE = [whale.grp, kraken.grp, ...kraken.arms.map(a => a.tube.m), angler.grp, pred.grp, parasite.grp, coil.m, vhand.grp, lids, eye.grp, sandFall.p, debris.im, spines.im, jaw2.grp, jaw2.chamber, jaw2.stalk.m, ...lipTeeth.ims, credits.m, again.m];
 LATE.forEach(o => { o.visible = true; }); renderer.compile(scene, camera); LATE.forEach(o => { o.visible = false; });
 
 // =====================================================================
@@ -306,7 +318,7 @@ function frame() {
   if (SND.A.ac && S.running) {
     SND.setBus(SND.A.calmBus, (1 - Math.min(dread * 1.2, 1)) * (t < T.BREATHE ? 1 : 0));
     SND.setBus(SND.A.dreadBus, dread); SND.setBus(SND.A.reefBus, reefMusic * 0.9, 1.2);
-    SND.setUnder(t > T.SWALLOW ? 650 : t > T.FALL + 0.5 && t < T.LAND + 0.6 ? 900 : 5200);
+    SND.setUnder(t > T.JAW2 + 1.88 ? 330 : t > T.JAW2 + 1.25 ? 3700 : t > T.SWALLOW ? 650 : t > T.FALL + 0.5 && t < T.LAND + 0.6 ? 900 : 5200);
   }
   if (t > T.BREATHE - 1.2) once('quiet', () => SND.silence(1.0, 0.25));
 
@@ -371,20 +383,40 @@ function frame() {
   const vis = S.running ? smooth(0, 1.6, t) : 0;
   S.flash = Math.max(0, S.flash - dt * 2.2);
   S.blackout = S.running && t >= T.BLACK;
+  const gulp = smooth(T.INSIDE - 0.42, T.INSIDE - 0.26, t) * (1 - smooth(T.INSIDE - 0.22, T.INSIDE + 0.13, t));
   fader.material.color.setRGB(S.flash * 0.6, 0, 0);
-  fader.material.opacity = S.blackout ? 1 : Math.max(1 - vis, S.flash * 0.5, smooth(T.BLACK - 0.4, T.BLACK, t), fallFade(t));
+  fader.material.opacity = S.blackout ? 1 : Math.max(gulp, 1 - vis, S.flash * 0.5, smooth(T.BLACK - 0.095, T.BLACK, t), fallFade(t));
   fader.visible = fader.material.opacity > 0.001;
   if (SND.A.ac && S.running) SND.setMaster(0.9 * vis);
 
-  // ---- gaze: light jellies by looking (the calm part only)
-  if (S.running && t < T.CALM) {
+  // Aim from the tracked index finger, controller or cursor. Gaze has a short dwell.
+  const canLight = S.running && t < T.FALL;
+  if (canLight) {
+    for (const j of jellies) j.group.updateMatrixWorld(true);
+    if (xr) {
+      for (const c of controllers) if (c.visible && c.userData.side && !c.userData.hand) {
+        c.getWorldPosition(fingerOrigin);
+        lightAlong(fingerOrigin, c.getWorldDirection(fingerDir).negate());
+      }
+      for (const h of hands) {
+        const tip = h.joints?.['index-finger-tip'], joint = h.joints?.['index-finger-phalanx-intermediate'];
+        if (!h.userData.side || !tip?.visible || !joint?.visible) continue;
+        tip.getWorldPosition(fingerOrigin);
+        joint.getWorldPosition(fingerDir);
+        fingerDir.subVectors(fingerOrigin, fingerDir);
+        if (fingerDir.lengthSq() > 0.0001) lightAlong(fingerOrigin, fingerDir.normalize());
+      }
+    } else if (hovering && !dragging) {
+      raycaster.setFromCamera(pointer, camera);
+      lightAlong(raycaster.ray.origin, raycaster.ray.direction);
+    }
     const j = hitFrom(S.head, S.fwd);
-    if (j >= 0 && !jellies[j].lit) { if (j !== dwellTarget) { dwellTarget = j; dwell = 0; } dwell += dt; if (dwell > 0.6) { ignite(j, chimeFor); dwell = 0; } }
+    if (j >= 0 && !jellies[j].lit) { if (j !== dwellTarget) { dwellTarget = j; dwell = 0; } dwell += dt; if (dwell > 0.28) { ignite(j, chimeFor); dwell = 0; } }
     else { dwellTarget = -1; dwell = Math.max(0, dwell - dt * 2); }
   } else dwell = 0;
-  const arc = Math.round(Math.min(again.m.visible ? againDwell / 2 : dwell / 0.6, 1) * 24);
+  const arc = Math.round(Math.min(again.m.visible ? againDwell / 2 : dwell / 0.28, 1) * 24);
   if (arc !== ringB.userData.arc) { ringB.userData.arc = arc; ringB.geometry.dispose(); ringB.geometry = new THREE.RingGeometry(0.016, 0.022, 40, 1, Math.PI / 2, Math.max(0.001, (arc / 24) * Math.PI * 2)); }
-  reticle.visible = S.running && !CLEAN && (t < T.CALM || again.m.visible);
+  reticle.visible = S.running && !CLEAN && (t < T.COIL || dwell > 0 || again.m.visible);
 
   // ---- credits in the dark, then WATCH AGAIN (60 s)
   credits.m.visible = S.running && t > T.CREDITS;

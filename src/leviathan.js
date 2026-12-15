@@ -5,7 +5,7 @@
 import { THREE, scene, S, T, U, rand, smooth, clamp, once, buzz, spawnBurst, glowSprite, levLight, throatLight, pointsMat, NOISE_GLSL, tA, tB, tC, tD, UP, V } from './core.js';
 import * as SND from './audio.js';
 import { LV, FIELD_GLSL, EYE_B, MOUTH_L, MOUTH_W, levField, levSurface, levNormal, levToWorld, levDirToWorld, levRight, worldToLev } from './field.js';
-import { seabedMaterial, recenterCreature, snow } from './world.js';
+import { ground, rocks, seabedMaterial, recenterCreature, snow } from './world.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fangGeo, teethRow, bodyGeo, DynTube, skinMat, countershade, mergeAll } from './anatomy.js';
 
@@ -196,23 +196,73 @@ const lipTeeth = (() => {
 // =====================================================================
 // THE SECOND MOUTH: inside, something rises out of the throat on a muscular stalk, and opens
 // =====================================================================
+// Once the outer lips meet, replace the folded seabed with the inside of the throat.
+const chamber = (() => {
+  const geo = new THREE.SphereGeometry(4.2, 112, 88);
+  const pos = geo.attributes.position;
+  const colors = [];
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const angle = Math.atan2(y, x), radius = Math.hypot(x, y);
+    const ridge = Math.cos(12 * z + 1.3 * Math.sin(angle * 5 + z) * radius / 4.2);
+    const fold = Math.sin(17 * angle + z) * radius / 4.2;
+    const scale = 1 + 0.056 * ridge + 0.07 * fold;
+    pos.setXYZ(i, x * scale, y * scale, z * 1.45);
+    const tint = 0.56 - 0.22 * ridge - 0.21 * fold;
+    colors.push(0.48 * tint, 0.026 * tint, 0.049 * tint);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.34, side: THREE.BackSide, emissive: 0x190207
+  }));
+  m.visible = false;
+  scene.add(m);
+  return m;
+})();
 const jaw2 = (() => {
   const grp = new THREE.Group(); grp.visible = false; scene.add(grp);
   const flesh = skinMat({ axis: 'y', zHead: 1, zTail: -1, amp: 0, detail: 3, relief: 0.06, rough: 0.25, emissive: 0x2a0508,
     extraFrag: 'float vv = smoothstep(0.03, 0.0, abs(fbm(vOP.xz * 4.0 + vOP.y * 3.0) - 0.5)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.35, 0.02, 0.05), vv * 0.7);' });
   const head = new THREE.Group(); grp.add(head);
   const upper = new THREE.Group(), lower = new THREE.Group(); head.add(upper, lower);
-  const shell = (top) => { const g = bodyGeo(-0.55, 0.65, 26, 22, s => { const k = Math.pow(Math.sin(Math.PI * Math.min(s * 0.92 + 0.08, 1)), 0.7); return { w: 0.5 * k + 0.02, h: top ? 0.32 * k + 0.01 : 0.03, hb: top ? 0.03 : 0.3 * k + 0.01, y: 0, sq: 2.2 }; }); countershade(g, 0xb04a52, 0x7a1c26, -0.3, 0.3); return g; };
-  upper.add(new THREE.Mesh(shell(true), flesh)); lower.add(new THREE.Mesh(shell(false), flesh));
-  const toothM = new THREE.MeshStandardMaterial({ color: 0xf0e4cc, roughness: 0.3, emissive: 0x201408 });
-  const ring = (y, dir) => s => { const a = -Math.PI * 0.95 + s * Math.PI * 1.9; return { p: V(Math.sin(a) * 0.46, y, 0.05 + Math.cos(a) * 0.55), n: V(0, dir, 0).addScaledVector(V(Math.sin(a), 0, Math.cos(a)), 0.2), t: V(-Math.sin(a), 0, -Math.cos(a)) }; };
-  upper.add(new THREE.Mesh(mergeAll([teethRow(28, ring(-0.01, -1), { r: 0.02, len: 0.18, vary: 1.1, bend: 0.6 }), teethRow(18, s => { const o = ring(-0.01, -1)(s); o.p.multiplyScalar(0.78); return o; }, { r: 0.015, len: 0.12, vary: 1, bend: 0.8 })]), toothM));
-  lower.add(new THREE.Mesh(mergeAll([teethRow(28, ring(0.01, 1), { r: 0.02, len: 0.2, vary: 1.1, bend: 0.6 }), teethRow(18, s => { const o = ring(0.01, 1)(s); o.p.multiplyScalar(0.78); return o; }, { r: 0.015, len: 0.13, vary: 1, bend: 0.8 })]), toothM));
-  const gullet = new THREE.Mesh(new THREE.SphereGeometry(0.42, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.55), new THREE.MeshBasicMaterial({ color: 0x050000, side: THREE.BackSide }));
-  gullet.rotation.x = -Math.PI / 2; gullet.position.z = -0.2; gullet.scale.set(1, 1, 0.6); head.add(gullet);
+  // Both jaws hinge at the back edge so opening them exposes a continuous throat.
+  for (const dir of [-1, 1]) {
+    const hinge = dir < 0 ? upper : lower;
+    const shell = bodyGeo(-0.045, 0.69, 36, 28, s => {
+      const k = Math.sqrt(1 - s * s);
+      return { w: 0.55 * k, h: (dir < 0 ? 0.22 : 0.038) * k, hb: (dir > 0 ? 0.22 : 0.038) * k };
+    });
+    countershade(shell, 0x9b3245, 0x641627, -0.2, 0.2);
+    hinge.add(new THREE.Mesh(shell, flesh));
+  }
+  const toothM = new THREE.MeshStandardMaterial({ color: 0xfff8de, roughness: 0.24, emissive: 0x99654a });
+  const ring = (dir, scale) => s => {
+    const a = Math.PI * (s - 0.5), x = Math.sin(a), z = Math.cos(a);
+    return { p: V(x * 0.51 * scale, dir * 0.02, z * 0.65 * scale),
+      n: V(-x * 0.34, dir, 0.16 * z), t: V(-x, 0, -z) };
+  };
+  for (const dir of [-1, 1]) {
+    const teeth = mergeAll([
+      teethRow(24, ring(dir, 1), { r: 0.037, len: 0.26, vary: 0.74, bend: 0.38, skip: 0.035 }),
+      teethRow(22, ring(dir, 0.76), { r: 0.021, len: 0.16, vary: 0.65, bend: 0.5 })
+    ]);
+    (dir < 0 ? upper : lower).add(new THREE.Mesh(teeth, toothM));
+  }
+  const gullet = new THREE.Mesh(new THREE.SphereGeometry(0.52, 36, 24), new THREE.MeshBasicMaterial({ color: 0x120106 }));
+  gullet.position.z = -0.09;
+  gullet.scale.set(1, 0.94, 0.49);
+  head.add(gullet);
+  const ridgeMat = new THREE.MeshStandardMaterial({ color: 0x65112a, emissive: 0x240009, roughness: 0.3 });
+  for (let i = 0; i < 3; i++) {
+    const ridge = new THREE.Mesh(new THREE.TorusGeometry(0.19 + i * 0.088, 0.022, 8, 36), ridgeMat);
+    ridge.position.z = 0.151 - i * 0.026;
+    ridge.scale.y = 0.84;
+    head.add(ridge);
+  }
   const stalkMat = new THREE.MeshStandardMaterial({ color: 0x9a3a44, roughness: 0.25, emissive: 0x1c0306 });
   const stalk = new DynTube(50, 16, stalkMat); stalk.m.visible = false; scene.add(stalk.m);
-  return { grp, head, upper, lower, stalk, base: V(), tip: V(), dir: V() };
+  return { grp, chamber, head, upper, lower, stalk, base: V(), tip: V(), dir: V() };
 })();
 
 // =====================================================================
@@ -256,6 +306,14 @@ export function updateLeviathan(dt, t, now) {
   // place the creature under you (invisible: nothing is displaced at this moment)
   if (run && t > T.BREATHE - 0.6) once('levPlace', () => { recenterCreature(S.head, S.fwdFlat); eyeViewer.copy(S.head); });
   const act = run && t > T.BREATHE - 0.6;
+  ground.visible = !act || t < T.INSIDE - 0.24;
+  rocks.forEach(r => { r.visible = ground.visible; });
+  chamber.visible = !ground.visible && t < T.BLACK;
+  if (chamber.visible) {
+    chamber.position.copy(S.head);
+    chamber.lookAt(tA.copy(S.head).sub(S.fwdFlat));
+    chamber.scale.set(1 + 0.07 * Math.sin(now * 7), 1 + 0.065 * Math.cos(now * 7), 1);
+  }
   // 1 · breathing; the mound in front of you swells
   L.uBreath.value = Math.max(stir * 0.5, act ? smooth(T.BREATHE, T.HEAVE, t) : 0);
   L.uHead.value = act ? 0.62 * smooth(T.BREATHE, T.SAND + 0.6, t) + 0.38 * smooth(T.ROCKS - 0.5, T.ROCKS + 2.5, t) : 0;
@@ -277,7 +335,7 @@ export function updateLeviathan(dt, t, now) {
 
   // ---- the eye and its lids
   placeEye();
-  lids.visible = true; eye.grp.visible = t > T.SAND - 1;
+  lids.visible = ground.visible; eye.grp.visible = ground.visible && t > T.SAND - 1;
   const open = smooth(T.EYE_OPEN, T.EYE_OPEN + 0.9, t) * 0.32 + smooth(T.EYE_OPEN + 1.4, T.EYE_WIDE, t) * 0.68;   // a hesitant crack, then wide
   eyeU.uOpen.value = open * (1 - smooth(T.SWALLOW + 0.6, T.INSIDE, t));
   eyeU.uBlink.value = Math.sin(clamp((t - (T.TRACK + 2.4)) / 0.42, 0, 1) * Math.PI);                                     // one slow blink
@@ -308,7 +366,7 @@ export function updateLeviathan(dt, t, now) {
   if (t > T.TRACK) once('lvTrack', () => { SND.groan(eye.grp, 0.8, 0.5); });
 
   // ---- debris: stones on its head slide and tumble off as it moves
-  debris.im.visible = true;
+  debris.im.visible = ground.visible;
   debris.items.forEach((it, i) => {
     levNormal(it.a, it.b, _n);
     const loose = smooth(T.HEAVE, T.SAND + 1, t);
@@ -321,7 +379,7 @@ export function updateLeviathan(dt, t, now) {
   debris.im.instanceMatrix.needsUpdate = true;
 
   // ---- the spines: they rise out of the sand, front to back, then flex in a slow wave
-  const sp = spines; sp.im.visible = t > T.ROCKS - 1;
+  const sp = spines; sp.im.visible = ground.visible && t > T.ROCKS - 1;
   if (sp.im.visible) {
     if (t > T.ROCKS) once('lvRocks', () => { SND.rockGrind(eye.grp, 0.9, 4); SND.subBoom(0.8); S.shake = 0.7; });
     sp.items.forEach((it, i) => {
@@ -341,7 +399,7 @@ export function updateLeviathan(dt, t, now) {
   // ---- the mouth: a crack under your feet, sand pouring in, then it opens. Teeth grow from the lips.
   if (t > T.MOUTH - 1.6) once('lvSeam', () => { levSurface(0, 0, _p); _p.y = -1.5; const o = spot(_p); SND.jawCreak(o, 0.6); SND.noiseHit({ dur: 1.6, f: 300, f2: 90, q: 1, vol: 0.7, at: o }); });
   if (t > T.MOUTH) once('lvMouth', () => { levSurface(0, 0, _p); _p.y = -6; SND.jawCreak(spot(_p), 1); SND.levBreath(1, true); SND.braam(0.9, 30); buzz(1, 1500); });
-  const teethK = smooth(T.MOUTH + 0.2, T.MOUTH + 1.6, t);
+  const teethK = smooth(T.MOUTH + 0.2, T.MOUTH + 1.6, t) * (1 - smooth(T.INSIDE - 0.46, T.INSIDE - 0.24, t));
   lipTeeth.ims.forEach(im => { im.visible = teethK > 0.001; });
   if (teethK > 0.001) {
     const cnt = [0, 0, 0];
@@ -355,7 +413,7 @@ export function updateLeviathan(dt, t, now) {
     });
     lipTeeth.ims.forEach(im => { im.instanceMatrix.needsUpdate = true; });
   }
-  levSurface(0, 0, _p); throatLight.position.set(_p.x, -7, _p.z); throatLight.intensity = L.uThroat.value * 22 * (0.85 + 0.15 * Math.sin(now * 2.1)) * (1 - 0.8 * smooth(T.INSIDE - 0.4, T.JAW2 + 0.6, t));  // inside: only the second mouth's own dim glow throatLight.distance = 26;
+  levSurface(0, 0, _p); throatLight.position.set(_p.x, -7, _p.z); throatLight.intensity = L.uThroat.value * 22 * (0.85 + 0.15 * Math.sin(now * 2.1)) * (1 - 0.8 * smooth(T.INSIDE - 0.4, T.JAW2 + 0.6, t));
   if (t > T.SWALLOW) once('lvSwallow', () => { SND.swallow(1); buzz(1, 1400); });
 
   // ---- the second mouth: rises from the throat in front of you, opens wide, lunges
@@ -363,14 +421,34 @@ export function updateLeviathan(dt, t, now) {
   jaw2.grp.visible = jaw2.stalk.m.visible = j2vis;
   if (j2vis) {
     once('jaw2In', () => { jaw2.dir.copy(S.fwdFlat); jaw2.base.copy(S.head).addScaledVector(S.fwdFlat, 0.9); jaw2.base.y = -9; SND.roar(jaw2.grp, 1, 0.5, 2.2); SND.jawCreak(jaw2.grp, 1); });
-    const rise = smooth(-0.8, 0.9, j2), gape = smooth(0.4, 1.3, j2), lunge = smooth(1.3, T.BLACK - T.JAW2 - 0.05, j2);
-    // the head: from deep in the throat up to just in front of your face (never through it)
-    jaw2.tip.copy(S.head).addScaledVector(jaw2.dir, 1.75 - lunge * 0.75);   // inside the closing lips (they meet ~2.3 m out) jaw2.tip.y = THREE.MathUtils.lerp(-6, S.head.y - 0.35 + lunge * 0.15, rise);
+    // Coil below eye level, recoil once, then spring right through the viewing plane.
+    const rise = smooth(-0.8, 0.48, j2), cock = smooth(0.78, 1.28, j2);
+    const launch = smooth(1.34, 1.86, j2), bite = smooth(1.78, 1.98, j2);
+    const gape = (0.12 + 0.88 * smooth(0.27, 1.12, j2)) * (1 - bite);
+    jaw2.dir.lerp(S.fwd, 1 - Math.exp(-dt * (launch > 0 ? 16 : 6))).normalize();
+    jaw2.tip.copy(S.head).addScaledVector(jaw2.dir, 1.52 + 0.42 * cock - 1.52 * launch);
+    jaw2.tip.y = THREE.MathUtils.lerp(-6, jaw2.tip.y - (0.18 + 0.12 * cock) * (1 - launch), rise);
+    jaw2.tip.addScaledVector(S.rightFlat, Math.sin(j2 * 14) * 0.055 * (1 - launch));
+    throatLight.position.copy(S.head).addScaledVector(UP, 0.32);
+    throatLight.intensity = (1.3 + 2.2 * cock) * (1 - launch * 0.94) * (1 - bite);
+    if (j2 > 0.86) once('jawWind', () => { SND.silence(0.42); SND.squeeze(jaw2.grp); });
+    if (j2 > 1.34) once('jawLaunch', () => {
+      SND.whoosh(jaw2.grp, 0.8, 0.46);
+      SND.noiseHit({ f: 130, f2: 2100, dur: 0.45, q: 1.6, vol: 0.55, attack: 0.11 });
+      buzz(0.4, 310);
+    });
+    if (j2 > 1.80) once('jawBite', () => {
+      SND.thump(92, 0.95, 0.32);
+      SND.thump(52, 0.7, 0.52, 0.12);
+      SND.noiseHit({ f: 2900, f2: 170, dur: 0.24, q: 0.8, vol: 0.85, attack: 0.003 });
+      SND.noiseHit({ f: 620, f2: 65, dur: 0.78, vol: 0.5, delay: 0.08 });
+      buzz(1, 420);
+    });
     jaw2.grp.position.copy(jaw2.tip);
-    jaw2.grp.lookAt(tA.copy(S.head)); jaw2.head.rotation.z = Math.sin(now * 3) * 0.05;
-    jaw2.upper.rotation.x = -gape * 0.55 - Math.sin(now * 9) * 0.03 * gape; jaw2.lower.rotation.x = gape * 0.7 + Math.sin(now * 8) * 0.04 * gape;
+    jaw2.grp.lookAt(tA.copy(S.head)); jaw2.head.rotation.z = Math.sin(now * 3) * 0.05 + 0.28 * Math.sin(launch * Math.PI);
+    jaw2.upper.rotation.x = -gape * 0.88 - Math.sin(now * 9) * 0.03 * gape; jaw2.lower.rotation.x = gape * 0.94 + Math.sin(now * 8) * 0.04 * gape;
     const st = jaw2.stalk;
-    for (let i = 0; i <= st.nSeg; i++) { const s = i / st.nSeg; st.pts[i].lerpVectors(jaw2.base, jaw2.tip, s); st.pts[i].addScaledVector(jaw2.dir, -Math.sin(s * Math.PI) * 1.2); st.pts[i].x += Math.sin(now * 2 + s * 5) * 0.15 * (1 - s); st.pts[i].addScaledVector(tB.copy(jaw2.dir), -0.5 * s * s); }
+    for (let i = 0; i <= st.nSeg; i++) { const s = i / st.nSeg; st.pts[i].lerpVectors(jaw2.base, jaw2.tip, s); st.pts[i].addScaledVector(jaw2.dir, Math.sin(s * Math.PI) * (1.1 + cock * 0.62) * (1 - launch)); st.pts[i].x += Math.sin(now * 2 + s * 5) * 0.15 * (1 - s); st.pts[i].addScaledVector(jaw2.dir, 0.5 * s * s); }
     st.pts[st.nSeg].copy(jaw2.tip).addScaledVector(tB.copy(S.head).sub(jaw2.tip).normalize(), -0.5);
     st.update(s => (0.55 - 0.15 * s) * (1 + 0.1 * Math.sin(now * 5 - s * 14)));
     if (j2 > 0.5) once('jaw2Open', () => { SND.groan(jaw2.grp, 1, 0.6); buzz(1, 800); });
