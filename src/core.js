@@ -5,31 +5,32 @@ export { THREE };
 export const mergeGeo = mergeGeometries;
 
 // =====================================================================
-// TIMELINE (seconds). Everything fits in 60 s, credits included.
-// The secret: the whole seabed is the back of one sleeping Leviathan.
+// TIMELINE (seconds). Hard cap: 60 s, credits included.
+// One continuous world; the beats overlap. The secret: the seabed is one sleeping creature.
 // =====================================================================
 export const T = {
-  // 1 · the beautiful ocean
-  STIR: 4.6,                                         // something under the sand shifts (most people miss it)
-  // 2 · the warning
-  WHALE: 6.2, WHALE_LOOK: 8.6, WHALE_OUT: 12.4,
-  DOLPHIN: 8.2, D_TURN: 10.9, D_FLEE: 12.3, FISH_FLEE: 12.0,
-  // 3 · something is hunting you
-  TORCH_FAIL: 13.0, DARK: 14.4, ANG: 14.0, ANG_REVEAL: 17.0, ANG_END: 20.2,
-  DIVER: 14.6, DIVER_YANK: 18.1, RADIO1: 18.6,
-  // 4 · the shark
-  SHARK: 20.0, S_SWING: 23.2, S_CHARGE: 24.3, S_BITE: 25.4, S_SENSE: 25.8, S_FLEE: 26.5, BOOM: 26.2, SHARK_END: 28.6,
-  // 5 · the kraken and the parasite
-  KRAKEN: 28.0, WRIST: 30.0, PARASITE: 30.6, KBODY: 31.6, K_SENSE: 34.2, K_FLEE: 34.8, KRAKEN_END: 36.6,
-  // 6 · the beautiful lie
-  REEF: 36.2, LURE: 39.0, RADIO2: 39.5, LURE_MOVE: 41.6,
-  // 7 · the Leviathan
-  LIGHTOUT: 43.0, HEAVE: 43.5, EYE_OPEN: 46.0, EYE_LOCK: 47.8, TURN: 50.2, MOUTH: 51.6, LUNGE: 54.2, SWALLOW: 55.7, INSIDE: 55.9, BLACK: 57.0,
+  // 1 · the beautiful ocean (jellies, schools, a whale far off); the sand breathes once; most people miss it
+  STIR: 4.0, CALM: 9.0,
+  // 2 · the mantas: one glides right past your face. Its eyes are red.
+  MANTA: 4.0, MANTA_CLOSE: 6.5, MANTA_GONE: 9.6,
+  // 3 · something on your hand  · 4 · something round your wrist
+  PARASITE: 10.0, P_WRIST: 12.6, P_GROW: 13.4, COIL: 14.6, WRAP: 16.0, TUG: 18.0, RELEASE: 19.8,
+  // 4b · the arm on your wrist belongs to a kraken: it rises in front of you and stares (red eyes), then the shark scares it off
+  KRAKEN: 16.0, KBODY: 16.7, K_STARE: 17.9, K_FLEE: 19.6, K_GONE: 21.6,
+  // 5 · the shark (your torch stutters as it charges)
+  PRED: 18.4, P_CIRCLE: 18.4, P_SWING: 22.4, P_CHARGE: 24.0, P_BITE: 25.0, P_FLEE: 26.0, PRED_END: 28.6, FISH_FLEE: 18.8, TORCH_FAIL: 23.8, TORCH_BACK: 26.3,
+  // 6 · the light that is not the surface
+  LURE: 26.4, RADIO: 27.0, LURE_NEAR: 29.0, ANG_REVEAL: 30.2, ANG_LUNGE: 31.9, ANG_SNAP: 32.45, ANG_FLEE: 33.0,
+  // 7 · the seabed gives way: you fall, deep, into the dark, and land on something
+  FALL: 32.6, LAND: 36.3,
+  // 8 · the Leviathan
+  BREATHE: 36.8, HEAVE: 38.4, SAND: 39.6, EYE_OPEN: 41.0, EYE_WIDE: 43.6, TRACK: 44.0, ROCKS: 46.0,
+  ROLL: 48.6, MOUTH: 50.6, SWALLOW: 53.4, INSIDE: 55.0, JAW2: 55.4, BLACK: 57.4,
   // credits
-  CREDITS: 57.0, AGAIN: 60.0, LOOP: 150,
+  CREDITS: 57.5, AGAIN: 60.0, LOOP: 150,
 };
-export const SCENES = [['The beautiful ocean', 0], ['The warning', 6.0], ['Something is hunting you', 12.8], ['The shark', 19.8],
-  ['The kraken', 27.8], ['The beautiful lie', 36.0], ['The Leviathan', 42.8], ['The eye', 45.6], ['Credits', 56.9]];
+export const SCENES = [['The beautiful ocean', 0], ['The mantas', 5.0], ['On your hand', 9.6], ['The kraken', 15.6], ['The shark', 21.8], ['The light', 26.2],
+  ['The fall', 32.0], ['The seabed', 36.4], ['The eye', 40.6], ['Swallowed', 48.4]];
 
 // =====================================================================
 // RENDERER / SCENE / CAMERA
@@ -40,25 +41,27 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFoveation(1);
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1;
 document.body.appendChild(renderer.domElement);
 
 export const scene = new THREE.Scene();
-export const BG = new THREE.Color(0x021520), BG_DARK = new THREE.Color(0x000203), FOG = new THREE.Color(0x03202e);
+// clear blue-green water: visibility ~40 m, colour shifts to blue with distance (not mud)
+export const BG = new THREE.Color(0x06324a), BG_DARK = new THREE.Color(0x00060a), FOG = new THREE.Color(0x0a3e58);
 scene.background = BG.clone();
-scene.fog = new THREE.FogExp2(FOG.getHex(), 0.028);
+scene.fog = new THREE.FogExp2(FOG.getHex(), 0.019);
 
-export const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.03, 400);
+export const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.03, 400);
 camera.rotation.order = 'YXZ';
 export const rig = new THREE.Group(); rig.add(camera); scene.add(rig);
 camera.position.set(0, 1.5, 0);
 
 // every light lives in the scene from the start: changing the light count would recompile every shader mid-dive
-export const hemi = new THREE.HemisphereLight(0x6fd6ff, 0x021018, 1.1); scene.add(hemi);
-export const sun = new THREE.DirectionalLight(0x9fe8ff, 1.4); sun.position.set(3, 20, 2); scene.add(sun);
+export const hemi = new THREE.HemisphereLight(0x8fe4ff, 0x0c2a30, 1.25); scene.add(hemi);
+export const sun = new THREE.DirectionalLight(0xbff0ff, 1.6); sun.position.set(3, 20, 2); scene.add(sun);
 export const lureLight = new THREE.PointLight(0x9fffe0, 0, 9, 1.6); scene.add(lureLight);   // anglerfish lure, kraken glow, the false rescue light
 export const levLight = new THREE.PointLight(0x46ffd2, 0, 40, 1.2); scene.add(levLight);     // the Leviathan's own glow
-export const fillLight = new THREE.PointLight(0x88ffcc, 0, 6, 2); scene.add(fillLight);       // the lost diver's glow stick, the parasite
+export const fillLight = new THREE.PointLight(0x88ffcc, 0, 6, 2); scene.add(fillLight);       // the parasite's glow, the parasite
+export const throatLight = new THREE.PointLight(0xff5a3a, 0, 30, 1.4); scene.add(throatLight); // the inside of the Leviathan
 
 export const U = { uTime: { value: 0 }, uPx: { value: 600 }, uDim: { value: 1 } };
 export function updatePx() {
@@ -98,6 +101,23 @@ export const steer = (dir, rate, dt) => {
 };
 // deterministic hash noise for canvas textures
 export const hash = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
+
+// =====================================================================
+// SHARED GLSL: value noise / fbm / caustics (used by seabed, skin, light shafts, flesh)
+// =====================================================================
+export const NOISE_GLSL = `
+  float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+    return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }
+  float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++){ s += a * vnoise(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+  // cheap animated caustics: two warped interference layers, sharpened
+  float caustic(vec2 p, float t){
+    vec2 q = p + vec2(sin(p.y*1.3 + t*0.7), cos(p.x*1.1 - t*0.6)) * 0.45;
+    float a = sin(q.x*2.7 + t*1.1) + sin(q.y*2.3 - t*0.9) + sin((q.x+q.y)*1.9 + t*0.8);
+    vec2 r = p*1.7 + vec2(cos(p.y*0.9 - t*0.5), sin(p.x*1.4 + t*0.4)) * 0.6;
+    float b = sin(r.x*2.9 - t*0.8) + sin(r.y*3.1 + t*1.0) + sin((r.x-r.y)*2.2 - t*0.7);
+    return pow(clamp(1.0 - abs(a)*0.42, 0.0, 1.0), 6.0) * 0.6 + pow(clamp(1.0 - abs(b)*0.42, 0.0, 1.0), 6.0) * 0.4; }
+`;
 
 // =====================================================================
 // SHARED MATERIAL HELPERS
