@@ -236,19 +236,27 @@ const jaw2 = (() => {
     countershade(shell, 0x9b3245, 0x641627, -0.2, 0.2);
     hinge.add(new THREE.Mesh(shell, flesh));
   }
-  const toothM = new THREE.MeshStandardMaterial({ color: 0xfff8de, roughness: 0.24, emissive: 0x99654a });
-  const ring = (dir, scale) => s => {
+  const toothM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.24, emissive: 0x432418 });
+  const ring = (dir, scale) => (s, i) => {
     const a = Math.PI * (s - 0.5), x = Math.sin(a), z = Math.cos(a);
+    const canine = Math.exp(-Math.pow((Math.abs(x) - 0.61) / 0.095, 2));
     return { p: V(x * 0.51 * scale, dir * 0.02, z * 0.65 * scale),
-      n: V(-x * 0.34, dir, 0.16 * z), t: V(-x, 0, -z) };
+      n: V(-x * 0.49, dir, 0.18 * z), t: V(-x, 0, -z),
+      size: 0.45 + 0.53 * z + 0.47 * canine + (i % 2) * 0.055 };
   };
   for (const dir of [-1, 1]) {
     const teeth = mergeAll([
-      teethRow(24, ring(dir, 1), { r: 0.037, len: 0.26, vary: 0.74, bend: 0.38, skip: 0.035 }),
-      teethRow(22, ring(dir, 0.76), { r: 0.021, len: 0.16, vary: 0.65, bend: 0.5 })
+      teethRow(dir < 0 ? 17 : 16, ring(dir, 1), { width: 0.048, depth: 0.034, length: 0.31, bend: 0.34 }),
+      teethRow(19, ring(dir, 0.76), { width: 0.029, depth: 0.021, length: 0.16, bend: 0.27 })
     ]);
     (dir < 0 ? upper : lower).add(new THREE.Mesh(teeth, toothM));
   }
+  // A ring of smaller hooked teeth contracts in the dark behind the jaws.
+  const hooks = new THREE.Mesh(teethRow(20, s => {
+    const a = 2 * Math.PI * s, x = Math.cos(a), y = Math.sin(a);
+    return { p: V(0.22 * x, 0.18 * y, 0), n: V(-x, -y, 0.6), t: V(0, 0, -1) };
+  }, { width: 0.025, depth: 0.014, length: 0.107, bend: 0.32 }), toothM);
+  head.add(hooks);
   const gullet = new THREE.Mesh(new THREE.SphereGeometry(0.52, 36, 24), new THREE.MeshBasicMaterial({ color: 0x120106 }));
   gullet.position.z = -0.09;
   gullet.scale.set(1, 0.94, 0.49);
@@ -262,7 +270,7 @@ const jaw2 = (() => {
   }
   const stalkMat = new THREE.MeshStandardMaterial({ color: 0x9a3a44, roughness: 0.25, emissive: 0x1c0306 });
   const stalk = new DynTube(50, 16, stalkMat); stalk.m.visible = false; scene.add(stalk.m);
-  return { grp, chamber, head, upper, lower, stalk, base: V(), tip: V(), dir: V() };
+  return { grp, chamber, head, hooks, upper, lower, stalk, base: V(), tip: V(), dir: V() };
 })();
 
 // =====================================================================
@@ -422,36 +430,56 @@ export function updateLeviathan(dt, t, now) {
   if (j2vis) {
     once('jaw2In', () => { jaw2.dir.copy(S.fwdFlat); jaw2.base.copy(S.head).addScaledVector(S.fwdFlat, 0.9); jaw2.base.y = -9; SND.roar(jaw2.grp, 1, 0.5, 2.2); SND.jawCreak(jaw2.grp, 1); });
     // Coil below eye level, recoil once, then spring right through the viewing plane.
-    const rise = smooth(-0.8, 0.48, j2), cock = smooth(0.78, 1.28, j2);
-    const launch = smooth(1.34, 1.86, j2), bite = smooth(1.78, 1.98, j2);
-    const gape = (0.12 + 0.88 * smooth(0.27, 1.12, j2)) * (1 - bite);
+    const rise = smooth(-0.8, 0.33, j2);
+    const feint = smooth(T.FEINT - 0.24, T.FEINT, t) * (1 - smooth(T.FEINT + 0.02, T.FEINT + 0.42, t));
+    const recoil = smooth(T.FEINT, T.STRIKE - 0.14, t);
+    const launch = smooth(T.STRIKE, T.CLAMP, t);
+    const grip = smooth(T.CLAMP, T.CLAMP + 0.12, t);
+    const thrash = grip * (1 - smooth(T.BLACK - 0.08, T.BLACK, t));
+    const snap = smooth(T.FEINT - 0.075, T.FEINT + 0.015, t) * (1 - smooth(T.FEINT + 0.05, T.FEINT + 0.29, t));
+    const gape = (0.37 + 0.63 * smooth(0, 0.53, j2)) * (1 - 0.44 * snap) * (1 - 0.41 * grip - 0.18 * smooth(T.BLACK - 0.12, T.BLACK, t));
     jaw2.dir.lerp(S.fwd, 1 - Math.exp(-dt * (launch > 0 ? 16 : 6))).normalize();
-    jaw2.tip.copy(S.head).addScaledVector(jaw2.dir, 1.52 + 0.42 * cock - 1.52 * launch);
-    jaw2.tip.y = THREE.MathUtils.lerp(-6, jaw2.tip.y - (0.18 + 0.12 * cock) * (1 - launch), rise);
-    jaw2.tip.addScaledVector(S.rightFlat, Math.sin(j2 * 14) * 0.055 * (1 - launch));
+    jaw2.tip.copy(S.head).addScaledVector(jaw2.dir, 1.55 - 0.62 * feint + 0.47 * recoil - 1.43 * launch + 0.29 * grip);
+    jaw2.tip.y = THREE.MathUtils.lerp(-6, jaw2.tip.y - (0.18 + 0.12 * recoil) * (1 - launch), rise);
+    jaw2.tip.addScaledVector(S.rightFlat, Math.sin(j2 * 14) * 0.075 * (1 - launch) + 0.082 * Math.sin(j2 * 39) * thrash);
     throatLight.position.copy(S.head).addScaledVector(UP, 0.32);
-    throatLight.intensity = (1.3 + 2.2 * cock) * (1 - launch * 0.94) * (1 - bite);
-    if (j2 > 0.86) once('jawWind', () => { SND.silence(0.42); SND.squeeze(jaw2.grp); });
-    if (j2 > 1.34) once('jawLaunch', () => {
-      SND.whoosh(jaw2.grp, 0.8, 0.46);
-      SND.noiseHit({ f: 130, f2: 2100, dur: 0.45, q: 1.6, vol: 0.55, attack: 0.11 });
+    throatLight.intensity = (1.7 + 1.1 * recoil) * (1 - launch * 0.86) * (1 - grip * 0.55);
+    jaw2.hooks.position.z = 0.168 + 0.065 * launch;
+    jaw2.hooks.scale.setScalar(0.91 + 0.13 * Math.sin(j2 * 14) - 0.22 * grip);
+    jaw2.hooks.rotation.z = 0.22 * Math.sin(j2 * 8) - 0.38 * launch;
+    if (t > T.FEINT) once('jawFeint', () => {
+      SND.noiseHit({ f: 2200, f2: 250, q: 1.6, vol: 0.6, dur: 0.13, attack: 0.004 });
+      SND.thump(74, 0.83, 0.25);
+      buzz(0.84, 160);
+      spawnBurst(tA.copy(S.head).addScaledVector(jaw2.dir, 0.56), 0xfbb498, 38, 1.4, 0.016, 0.39, 0.14);
+    });
+    if (t > T.FEINT + 0.23) once('jawWind', () => { SND.silence(0.44); SND.squeeze(jaw2.grp); });
+    if (t > T.STRIKE) once('jawLaunch', () => {
+      SND.whoosh(jaw2.grp, 0.8, 0.34);
+      SND.noiseHit({ f: 130, f2: 2100, dur: 0.34, q: 1.6, vol: 0.55, attack: 0.11 });
       buzz(0.4, 310);
     });
-    if (j2 > 1.80) once('jawBite', () => {
+    if (t > T.CLAMP) once('jawBite', () => {
       SND.thump(92, 0.95, 0.32);
       SND.thump(52, 0.7, 0.52, 0.12);
       SND.noiseHit({ f: 2900, f2: 170, dur: 0.24, q: 0.8, vol: 0.85, attack: 0.003 });
       SND.noiseHit({ f: 620, f2: 65, dur: 0.78, vol: 0.5, delay: 0.08 });
+      for (const delay of [0.11, 0.245]) {
+        SND.noiseHit({ f: 1100, f2: 120, dur: 0.15, q: 1.65, vol: 0.49, attack: 0.004, delay });
+        SND.thump(68, 0.57, 0.19, delay);
+      }
       buzz(1, 420);
     });
     jaw2.grp.position.copy(jaw2.tip);
-    jaw2.grp.lookAt(tA.copy(S.head)); jaw2.head.rotation.z = Math.sin(now * 3) * 0.05 + 0.28 * Math.sin(launch * Math.PI);
+    jaw2.grp.lookAt(tA.copy(S.head));
+    jaw2.head.rotation.set(0.1 * Math.sin(j2 * 34) * thrash, 0.17 * Math.sin(j2 * 43) * thrash,
+      -0.23 * feint + 0.36 * Math.sin(launch * Math.PI) + 0.33 * Math.sin(j2 * 30) * thrash);
     jaw2.upper.rotation.x = -gape * 0.88 - Math.sin(now * 9) * 0.03 * gape; jaw2.lower.rotation.x = gape * 0.94 + Math.sin(now * 8) * 0.04 * gape;
     const st = jaw2.stalk;
-    for (let i = 0; i <= st.nSeg; i++) { const s = i / st.nSeg; st.pts[i].lerpVectors(jaw2.base, jaw2.tip, s); st.pts[i].addScaledVector(jaw2.dir, Math.sin(s * Math.PI) * (1.1 + cock * 0.62) * (1 - launch)); st.pts[i].x += Math.sin(now * 2 + s * 5) * 0.15 * (1 - s); st.pts[i].addScaledVector(jaw2.dir, 0.5 * s * s); }
+    for (let i = 0; i <= st.nSeg; i++) { const s = i / st.nSeg; st.pts[i].lerpVectors(jaw2.base, jaw2.tip, s); st.pts[i].addScaledVector(jaw2.dir, Math.sin(s * Math.PI) * (1.1 + recoil * 0.62) * (1 - launch)); st.pts[i].x += Math.sin(now * 2 + s * 5) * 0.15 * (1 - s); st.pts[i].addScaledVector(jaw2.dir, 0.5 * s * s); }
     st.pts[st.nSeg].copy(jaw2.tip).addScaledVector(tB.copy(S.head).sub(jaw2.tip).normalize(), -0.5);
     st.update(s => (0.55 - 0.15 * s) * (1 + 0.1 * Math.sin(now * 5 - s * 14)));
-    if (j2 > 0.5) once('jaw2Open', () => { SND.groan(jaw2.grp, 1, 0.6); buzz(1, 800); });
+    if (j2 > 0.3) once('jaw2Open', () => { SND.groan(jaw2.grp, 0.86, 0.6); buzz(0.48, 325); });
   }
 }
 // helpers

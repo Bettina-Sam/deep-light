@@ -6,13 +6,13 @@ You are a diver, 812 metres down. Everything that lives here is running from som
 
 | Time | Scene |
 |---|---|
-| 0–7 s | Glowing jellyfish, fish, kelp, a whale made of light |
-| 7–13 s | The whale stops and looks at you; the dolphin turns into something with teeth; the fish flee |
-| 13–20 s | The torch fails, an anglerfish in the dark, the other diver is yanked away. Radio: "Stay quiet. It can hear you." |
-| 20–28 s | A shark circles, charges and bites, then senses something below and flees |
-| 28–36 s | Kraken tentacles; one coils your wrist, a parasite lands on your hand; the kraken looks at the seabed and flees |
-| 36–43 s | The beautiful lie: a breathing reef, a light from above. Radio: "Swim up! We've found you!" |
-| 43–57 s | The seabed wakes: an eye opens and locks on, the Leviathan rolls over, the mouth of tooth rings, swallowed |
+| 0–10 s | Jellyfish light up and a manta ray sweeps past |
+| 10–14 s | A parasite crawls onto your hand |
+| 14–21 s | Look up as eight tentacles rise. The Kraken emerges in the distance |
+| 21–26 s | A great white passes, turns and charges |
+| 26–36 s | An anglerfish strikes and the seabed gives way |
+| 36–53 s | The Leviathan wakes, opens its eye and rolls over |
+| 53–57 s | The outer jaws close. The inner mouth snaps, recoils and strikes again |
 | 57–60 s | Credits, then WATCH AGAIN (resets everything) |
 
 A dive gauge on your left wrist shows depth, O2, heartbeat, torch battery, sonar, radio signal and warnings. All of it is a fictional simulation.
@@ -37,6 +37,6 @@ A dive gauge on your left wrist shows depth, O2, heartbeat, torch battery, sonar
 `src/core.js` (timeline, renderer, helpers) · `world.js` (the seabed, reef and rocks) · `life.js` (jellies, fish, whale, dolphin) · `predators.js` (angler, diver, shark) · `kraken.js` · `leviathan.js` (eye, lure, maw) · `hud.js` (wrist gauge, torch, credits) · `audio.js` (every sound is synthesised) · `main.js` (input, XR, frame loop).
 
 ## Comfort and safety
-The view is always yours: the world moves, but the camera is never shaken or turned for you. There are no strobes. **EXIT VR** works at any time, and the microphone is never used.
+Impacts shake the camera on laptops and phones unless the device requests reduced motion. In immersive VR the headset controls the view. The simulated fall, creature motion, spatial sounds and supported controller vibrations remain active. **EXIT VR** works at any time.
 
 Intense content: sudden scares, total darkness and loud sounds. It is not suitable for anyone with a heart condition, epilepsy or a fear of deep water. Volunteers should be seated or standing still with a spotter, and can take the headset off at any time.

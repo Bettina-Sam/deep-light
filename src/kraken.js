@@ -1,9 +1,7 @@
-// Deep Light · the kraken. The tentacle on your wrist is one of its arms. While it holds you, the rest of it
-// comes up out of the sand in front of you: arms first, all around you, then the head, and two big red eyes
-// that look straight at you from three metres away. Then the shark comes, and it is afraid, and it goes.
-import { THREE, scene, U, S, T, rand, smooth, clamp, once, steer, glowSprite, spawnBurst, buzz, NOISE_GLSL, tA, tB, tC, tD, UP, V } from './core.js';
+// Deep Light · the original ring of eight arms rises before the distant mantle.
+import { THREE, scene, U, S, T, rand, smooth, clamp, once, glowSprite, spawnBurst, buzz, NOISE_GLSL, tA, tB, tC, tD, UP, V } from './core.js';
 import * as SND from './audio.js';
-import { bodyGeo, countershade, skinMat, DynTube, tentacleMat } from './anatomy.js';
+import { bodyGeo, countershade, skinMat } from './anatomy.js';
 
 // =====================================================================
 // THE BODY: one lofted surface, arm crown → head → neck → mantle that leans back. Built along z, stood up.
@@ -82,70 +80,78 @@ export const kraken = (() => {
     const glow = glowSprite(0xff1a08, 2.4, 0.0); glow.material.depthWrite = false; glow.position.z = 0.6; socket.add(glow);
     eyes.push({ socket, ball, m, lid, glow, s });
   }
-  // arms: one ring out of the sand around you, plus the crown under its head
+  grp.scale.setScalar(5.5);
   const arms = [];
-  for (let i = 0; i < 8; i++) {
-    const tube = new DynTube(46, 10, tentacleMat(0xa03040, 0xf0c0b4)); tube.m.visible = false; scene.add(tube.m);
-    arms.push({ tube, base: V(), inward: V(), side: V(), L: rand(5.6, 6.6), r0: rand(0.26, 0.36), ph: rand(0, 6), delay: i * 0.1, curl: rand(0.7, 0.93), crown: i >= 6 });
+  const geo = new THREE.CylinderGeometry(0.07, 0.85, 16, 18, 100, true); geo.translate(0, 8, 0);
+  for (let k = 0; k < 8; k++) {
+    const u = { uT: { value: 0 }, uRise: { value: -17 }, uCurl: { value: 0.3 }, uPh: { value: rand(0, 6) } };
+    const m = new THREE.MeshStandardMaterial({ color: 0x8a2a45, roughness: 0.35, metalness: 0.15, emissive: 0x12030a });
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, u);
+      sh.vertexShader = 'uniform float uT, uRise, uCurl, uPh; varying float vS; varying float vU;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+        `#include <begin_vertex>
+         float s = position.y / 16.; vS = s; vU = uv.x;
+         transformed.x += sin(uT*0.9 + uPh + s*3.) * s*s*2.0 + uCurl * pow(s, 2.5) * 9.0;
+         transformed.z += cos(uT*0.7 + uPh + s*2.5) * s*s*1.6;
+         transformed.y -= uCurl * pow(s, 3.0) * 5.0;
+         transformed.y += uRise;`);
+      sh.fragmentShader = 'varying float vS; varying float vU;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         vec2 sp = vec2(fract(vS*48.0) - 0.5, (fract(vU*7.0) - 0.5) * 0.9); float side = pow(max(cos((vU - 0.25) * 6.2832), 0.0), 3.0);
+         totalEmissiveRadiance += vec3(1.0, 0.3, 0.6) * (1.0 - smoothstep(0.12, 0.32, length(sp))) * side * 1.3 * smoothstep(0.05, 0.3, vS);`);
+    };
+    const mesh = new THREE.Mesh(geo, m); mesh.frustumCulled = false;
+    mesh.visible = false;
+    scene.add(mesh);
+    arms.push({ mesh, u });
   }
   return { grp, body, eyes, arms, u: bodyM.userData.u, pos: V(), dir: V(), placed: false };
 })();
-export function resetKraken() { kraken.placed = false; kraken.grp.visible = false; kraken.arms.forEach(a => { a.tube.m.visible = false; }); }
+export function resetKraken() { kraken.placed = false; kraken.grp.visible = false; kraken.arms.forEach(a => { a.mesh.visible = false; }); }
 
-const phi = (a, s, now, reach) => a.curl * (0.25 * s + 1.9 * s * s) * (1 + 0.35 * Math.sin(now * 0.8 + a.ph)) + Math.sin(now * 1.6 + a.ph - s * 5) * 0.18 * s + reach * s * 0.6;
 export function updateKraken(dt, t, now) {
   const K = kraken, kt = t - T.KRAKEN, vis = S.running && kt > 0 && t < T.K_GONE + 0.5;
-  K.grp.visible = vis; K.arms.forEach(a => { a.tube.m.visible = vis; });
+  K.grp.visible = vis;
+  K.arms.forEach(a => { a.mesh.visible = vis; });
   if (!vis) return;
-  if (!K.placed) {   // it comes up in front of you, wherever you happen to be facing when it grips your wrist
-    K.placed = true; K.dir.copy(S.fwdFlat);
-    K.pos.copy(S.head).addScaledVector(S.fwdFlat, 4.4); K.pos.y = -4.6;
-    const yaw = Math.atan2(S.fwdFlat.x, S.fwdFlat.z);
+
+  if (!K.placed) {
+    K.placed = true;
+    K.dir.copy(S.fwdFlat);
+    K.pos.copy(S.head).addScaledVector(K.dir, 22).setY(-21);
+    K.grp.position.copy(K.pos);
+    // Leave an opening straight ahead. The tallest arms are visible in the
+    // periphery when the mantle rises between the two nearest pillars.
+    const yaw = Math.atan2(K.dir.x, K.dir.z);
     K.arms.forEach((a, i) => {
-      if (a.crown) { const sd = i === 6 ? -1 : 1; a.base.copy(K.pos).addScaledVector(S.rightFlat, sd * 1.32).addScaledVector(S.fwdFlat, -0.6); }
-      else { const ang = yaw + [-2.3, -1.3, -0.68, 0.68, 1.3, 2.3][i], r = 3.1; a.base.set(S.head.x + Math.sin(ang) * r, 0, S.head.z + Math.cos(ang) * r); }
-      a.base.y = 0; a.inward.copy(S.head).sub(a.base).setY(0).normalize(); a.side.crossVectors(UP, a.inward).normalize();
+      const angle = yaw + (i % 2 ? 1 : -1) * [0.61, 1.28, 2.04, 2.81][i >> 1];
+      const r = i < 2 ? 6.4 : 8.6 + Math.cos(i) * 1.4;
+      a.mesh.position.set(S.head.x + Math.sin(angle) * r, 0, S.head.z + Math.cos(angle) * r);
+      a.mesh.rotation.y = Math.atan2(Math.cos(angle), -Math.sin(angle));
+      a.delay = i * 0.14;
     });
-    SND.subBoom(0.6); SND.slither(K.grp, 0.9);
+    SND.thump(32, 0.9, 2.5);
+    SND.noiseHit({ dur: 3.2, f: 92, type: 'lowpass', vol: 0.78 });
+    SND.braam(0.64);
+    buzz(0.48, 720);
   }
-  // ---- the arms: burst out of the sand around you, curl over toward you, sway; sink back when it flees
   const flee = smooth(T.K_FLEE, T.K_GONE, t);
   K.arms.forEach((a, i) => {
-    const rise = smooth(T.KRAKEN + a.delay, T.KRAKEN + a.delay + 1.3, t), sink = smooth(T.K_FLEE + a.delay * 0.3, T.K_FLEE + 1.2 + a.delay * 0.3, t);
-    if (rise > 0.02) once('kArm' + i, () => { spawnBurst(tA.copy(a.base).setY(0.05), 0xa8b8a8, 45, 1.3, 0.06, 2, 0.8); if (i % 3 === 0) SND.slither(a.tube.m, 0.5); });
-    // The two front arms grow from the crown and unfurl past the eyes.
-    if (a.crown) {
-      const side = i === 6 ? -1 : 1;
-      a.base.copy(K.pos).addScaledVector(K.dir, -0.34).addScaledVector(tC.crossVectors(K.dir, UP), side * 0.46);
-      a.base.y -= 0.55;
-      for (let k = 0; k <= a.tube.nSeg; k++) {
-        const s = k / a.tube.nSeg, curl = s * Math.PI;
-        a.tube.pts[k].copy(a.base)
-          .addScaledVector(tC, side * (1.18 * Math.sin(curl * 0.8) + 0.2 * s * Math.sin(now * 3 + curl)))
-          .addScaledVector(K.dir, -s * (1.1 + 0.48 * Math.sin(now * 2 + a.ph)))
-          .addScaledVector(UP, -0.44 * Math.sin(curl * 2) + 2.38 * s * s);
-      }
-      a.tube.ref.copy(K.dir);
-      a.tube.update(s => 0.31 * (1 - s) + 0.018);
-      return;
-    }
-    const n = a.tube.nSeg, ds = 1 / n, reach = smooth(T.K_STARE, T.TUG, t) * (1 - sink) * 0.6;
-    let cx = 0, cy = 0;
-    for (let k = 0; k <= n; k++) {
-      const s = k / n;
-      if (k > 0) { const f = phi(a, s - ds * 0.5, now, reach); cx += Math.cos(f) * ds * a.L; cy += Math.sin(f) * ds * a.L; }
-      const sway = Math.sin(now * 1.1 + a.ph + s * 3) * 0.35 * s * s;
-      a.tube.pts[k].copy(a.base).addScaledVector(UP, cx - (1 - rise + sink) * (a.L + 0.5)).addScaledVector(a.inward, cy).addScaledVector(a.side, sway);
-    }
-    a.tube.ref.copy(a.inward).negate();
-    a.tube.update(s => a.r0 * (Math.pow(1 - s, 0.85) * 0.94 + 0.06) * (1 + 0.06 * Math.sin(now * 3 + s * 14 + a.ph)));
+    const rise = smooth(a.delay, a.delay + 1.85, kt);
+    const sink = smooth(T.K_FLEE + a.delay * 0.3, T.K_GONE, t);
+    a.u.uT.value = now;
+    a.u.uRise.value = -17 * (1 - rise + sink);
+    a.u.uCurl.value = i === 0 ? 0.15 + 0.85 * smooth(2, 4.6, kt) * (1 - flee)
+      : 0.3 + 0.15 * Math.sin(now * 0.7 + i);
+    if (rise > 0.03) once('kArm' + i, () => {
+      spawnBurst(a.mesh.position, 0x7fb3a3, 88, 2.6, 0.095, 2.4, 1);
+      if (i % 3 === 0) SND.slither(a.mesh, 0.55);
+    });
   });
-  // ---- the body: rises slowly, sand pouring off it; leans in to look at you; then drops away
-  steer(K.dir, 1.6, dt);
-  const up = smooth(T.KBODY, T.K_STARE, t), lean = smooth(T.K_STARE, T.TUG, t) * (1 - flee);
-  tA.copy(S.head).addScaledVector(K.dir, 4.4 - lean * 1.1); tA.y = THREE.MathUtils.lerp(-4.6, S.head.y - 0.35, up) - flee * flee * 6;
-  tA.addScaledVector(K.dir, flee * 2.5);
-  K.pos.lerp(tA, Math.min(dt * 5, 1)); K.grp.position.copy(K.pos);
+
+  const up = smooth(T.KBODY, T.K_STARE, t), lean = smooth(T.K_STARE, T.K_FLEE, t) * (1 - flee);
+  K.pos.y = THREE.MathUtils.lerp(-21, S.head.y + 1.15, up) - flee * flee * 24;
+  K.grp.position.copy(K.pos).addScaledVector(K.dir, flee * 7 - lean * 1.4);
   K.grp.lookAt(tB.copy(S.head).setY(K.pos.y)); K.body.rotation.z = Math.sin(now * 0.6) * 0.05; K.body.rotation.x = -0.1 * lean + Math.sin(now * 0.45) * 0.04;
   const br = 1 + 0.035 * Math.sin(now * 1.3); K.body.scale.set(br, 1 + 0.02 * Math.sin(now * 1.3 + 1), br);   // it breathes through the mantle
   if (t > T.KBODY) once('kBody', () => { SND.groan(K.grp, 0.9, 0.8); SND.rockGrind(K.grp, 0.6, 2.5); spawnBurst(tB.copy(K.pos).setY(0.1), 0x9aaa9a, 140, 2.2, 0.08, 2.6, 1.1); buzz(0.6, 500); });
@@ -156,7 +162,7 @@ export function updateKraken(dt, t, now) {
     SND.noiseHit({ f: 1250, f2: 110, dur: 0.42, vol: 0.48, delay: 0.27 });
     buzz(0.45, 140);
   });
-  K.body.position.z = 0.52 * smooth(T.TUG, T.TUG + 0.32, t) * (1 - smooth(T.TUG + 0.36, T.TUG + 1.24, t));
+  K.body.position.z = 0.17 * smooth(T.TUG, T.TUG + 0.32, t) * (1 - smooth(T.TUG + 0.36, T.TUG + 1.24, t));
   // ---- the eyes: they find you and stay on you; they glow brighter as it leans in, pupils squeeze to slits
   const stare = smooth(T.KBODY + 0.6, T.K_STARE + 0.4, t) * (1 - flee * 0.7);
   K.eyes.forEach(e => {

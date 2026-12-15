@@ -20,6 +20,7 @@ export function textPlane(lines, w, h, sizes, glow = 'rgba(90,230,255,.9)', colo
   m.renderOrder = 10; m.visible = false; scene.add(m); return m;
 }
 export const cues = [
+  { m: textPlane(['Look up.'], 2.2, 0.54, [160], 'rgba(255,95,124,.85)'), a: T.KRAKEN + 0.36, b: T.KRAKEN + 2.7, d: 4.4, dy: 0.85 },
   { m: textPlane(['Look or point at a jellyfish', 'Watch it glow. Sound on.'], 4.2, 1.0, [110, 80]), a: 0.8, b: 5.4, d: 4.3, dy: 0.5 },
   { m: textPlane(['Reach out. Touch one.'], 1.7, 0.32, [120]), a: 2.0, b: 5.8, d: 2.2, dy: -0.45, xrOnly: true },
 ];

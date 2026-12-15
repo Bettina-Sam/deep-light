@@ -16,7 +16,7 @@ export const T = {
   // 3 · something on your hand  · 4 · something round your wrist
   PARASITE: 10.0, P_WRIST: 12.6, P_GROW: 13.4, COIL: 14.6, WRAP: 16.0, TUG: 18.0, RELEASE: 19.8,
   // 4b · the arm on your wrist belongs to a kraken: it rises in front of you and stares (red eyes), then the shark scares it off
-  KRAKEN: 14.8, KBODY: 15.6, K_STARE: 17.1, K_FLEE: 20.0, K_GONE: 21.5,
+  KRAKEN: 13.7, KBODY: 15.8, K_STARE: 18.1, K_FLEE: 20.0, K_GONE: 21.5,
   // 5 · the shark (your torch stutters as it charges)
   PRED: 18.4, P_CIRCLE: 18.4, P_SWING: 22.4, P_CHARGE: 24.0, P_BITE: 25.0, P_FLEE: 26.0, PRED_END: 28.6, FISH_FLEE: 18.8, TORCH_FAIL: 23.8, TORCH_BACK: 26.3,
   // 6 · the light that is not the surface
@@ -25,11 +25,11 @@ export const T = {
   FALL: 32.6, LAND: 36.3,
   // 8 · the Leviathan
   BREATHE: 36.8, HEAVE: 38.4, SAND: 39.6, EYE_OPEN: 41.0, EYE_WIDE: 43.6, TRACK: 44.0, ROCKS: 46.0,
-  ROLL: 48.6, MOUTH: 50.6, SWALLOW: 53.4, INSIDE: 55.0, JAW2: 55.4, BLACK: 57.4,
+  ROLL: 48.6, MOUTH: 50.6, SWALLOW: 53.4, INSIDE: 55.0, JAW2: 55.15, FEINT: 55.94, STRIKE: 56.68, CLAMP: 57.03, BLACK: 57.4,
   // credits
   CREDITS: 57.5, AGAIN: 60.0, LOOP: 150,
 };
-export const SCENES = [['The beautiful ocean', 0], ['The mantas', 5.0], ['On your hand', 9.6], ['The kraken', 14.6], ['The shark', 21.8], ['The light', 26.2],
+export const SCENES = [['The beautiful ocean', 0], ['The mantas', 5.0], ['On your hand', 9.6], ['The kraken', 13.5], ['The shark', 21.8], ['The light', 26.2],
   ['The fall', 32.0], ['The seabed', 36.4], ['The eye', 40.6], ['Swallowed', 48.4]];
 
 // =====================================================================

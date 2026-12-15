@@ -1,7 +1,7 @@
 // Deep Light · the hunters: the great white, the anglerfish and its lie.
 import { THREE, scene, S, T, U, rand, smooth, clamp, once, steer, glowSprite, spawnBurst, buzz, lureLight, fillLight, tA, tB, tC, tD, UP, V } from './core.js';
 import * as SND from './audio.js';
-import { bodyGeo, bump, teethRow, finGeo, countershade, skinMat, mergeAll, DynTube, tentacleMat } from './anatomy.js';
+import { bodyGeo, teethRow, finGeo, countershade, skinMat } from './anatomy.js';
 
 // =====================================================================
 // THE GREAT WHITE: a crescent tail, a high swept dorsal and a broad, pale underside.
@@ -10,6 +10,14 @@ function oval(parent, material, x, y, z, w, h, d) {
   mesh.position.set(x, y, z); mesh.scale.set(w, h, d); parent.add(mesh);
   return mesh;
 }
+// Shorten the teeth towards the hinges. The upper and lower arches have
+// different counts so the tips alternate instead of colliding at the front.
+const gumLine = (curve, dir) => s => {
+  const p = curve.getPointAt(s), tangent = curve.getTangentAt(s);
+  p.y += dir * 0.02;
+  return { p, n: V(-0.12 * p.x, dir, 0.025), t: V(tangent.z, 0, -tangent.x),
+    size: 0.5 + 0.5 * Math.sin(s * Math.PI) };
+};
 const pupilM = new THREE.MeshStandardMaterial({ color: 0x03060a, roughness: 0.12 });
 const glintM = new THREE.MeshBasicMaterial({ color: 0xb4efff });
 // =====================================================================
@@ -50,10 +58,11 @@ export const pred = (() => {
   const archGeo = (c, h) => { const g = new THREE.TubeGeometry(c, 32, h, 8, false); g.scale(1, 0.6, 1); return g; };
   const upper = new THREE.Group(); jaws.add(upper); upper.add(new THREE.Mesh(archGeo(upperC, 0.061), gumM));
   const lower = new THREE.Group(); lower.position.y = -0.04; jaws.add(lower); const lowerArch = new THREE.Mesh(archGeo(lowerC, 0.063), gumM); lowerArch.position.y = -0.03; lower.add(lowerArch);
-  const toothM = new THREE.MeshStandardMaterial({ color: 0xf0eadc, roughness: 0.2, emissive: 0x15120c });
-  const at = (c, dir) => s => { const p = c.getPointAt(s), tn = c.getTangentAt(s); return { p: p.clone().add(V(0, dir * 0.02, 0)), n: V(0, dir, 0).addScaledVector(p.clone().setY(0).normalize(), 0.25), t: p.clone().setY(0).negate().normalize() }; };
-  upper.add(new THREE.Mesh(mergeAll([teethRow(19, at(upperC, -1), { r: 0.052, len: 0.16, vary: 0.44, bend: 0.24, skip: 0 }), teethRow(20, s => { const o = at(upperC, -1)(s); o.p.multiplyScalar(0.86); return o; }, { r: 0.01, len: 0.08, vary: 0.8, bend: 0.5 })]), toothM));
-  lower.add(new THREE.Mesh(mergeAll([teethRow(19, at(lowerC, 1), { r: 0.048, len: 0.15, vary: 0.46, bend: 0.24, skip: 0 }), teethRow(20, s => { const o = at(lowerC, 1)(s); o.p.multiplyScalar(0.86); o.p.y -= 0.01; return o; }, { r: 0.01, len: 0.09, vary: 0.9, bend: 0.5 })]), toothM));
+  const toothM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.29, emissive: 0x1a1410 });
+  upper.add(new THREE.Mesh(teethRow(15, gumLine(upperC, -1),
+    { width: 0.051, depth: 0.02, length: 0.17, bend: 0.12 }), toothM));
+  lower.add(new THREE.Mesh(teethRow(14, gumLine(lowerC, 1),
+    { width: 0.041, depth: 0.017, length: 0.135, bend: 0.15 }), toothM));
   // The lining follows both gum arches. Its centre recedes into the throat.
   const lining = new THREE.PlaneGeometry(1, 1, 32, 12);
   const liningColor = [];
@@ -199,11 +208,11 @@ export const angler = (() => {
   const lip = new THREE.MeshStandardMaterial({ color: 0x713747, roughness: 0.32, emissive: 0x1f0610 });
   inner.add(new THREE.Mesh(new THREE.TubeGeometry(upC, 40, 0.078, 10), lip));
   lower.add(new THREE.Mesh(new THREE.TubeGeometry(loC, 40, 0.067, 10), lip));
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0xe8f4ff, roughness: 0.1, transmission: 0.0, emissive: 0x284348, clearcoat: 1 });
-  const at = (c, dir) => s => { const p = c.getPointAt(s); return { p, n: V(0, dir, 0).addScaledVector(p.clone().setY(0).normalize(), 0.35), t: p.clone().setY(0).negate().normalize() }; };
-  inner.add(new THREE.Mesh(teethRow(30, at(upC, -1), { r: 0.023, len: 0.32, vary: 0.83, bend: 0.38, skip: 0.04 }), glass));
-  lower.add(new THREE.Mesh(teethRow(34, at(loC, 1), { r: 0.022, len: 0.36, vary: 0.78, bend: 0.44, skip: 0.04 }), glass));
-  lower.add(new THREE.Mesh(teethRow(20, s => { const o = at(loC, 1)(s); o.p.multiplyScalar(0.8); return o; }, { r: 0.012, len: 0.2, vary: 1.0, bend: 0.8 }), glass));
+  const glass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, emissive: 0x253943 });
+  inner.add(new THREE.Mesh(teethRow(19, gumLine(upC, -1),
+    { width: 0.024, depth: 0.019, length: 0.29, bend: 0.2, root: 0x5f8190 }), glass));
+  lower.add(new THREE.Mesh(teethRow(18, gumLine(loC, 1),
+    { width: 0.025, depth: 0.019, length: 0.31, bend: 0.22, root: 0x5f8190 }), glass));
   // Bulging eyes above the jaw ridge, with pinprick light organs down the cheeks.
   const socket = new THREE.MeshStandardMaterial({ color: 0x243844, roughness: 0.4 });
   const iris = new THREE.MeshStandardMaterial({ color: 0xf8bb55, emissive: 0xb64b09, roughness: 0.18 });

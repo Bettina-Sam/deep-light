@@ -199,7 +199,7 @@ if (window.isSecureContext && navigator.xr) navigator.xr.isSessionSupported('imm
 const HEMI_SKY = hemi.color.clone(), HEMI_GND = hemi.groundColor.clone(), SUN_C = sun.color.clone();
 const RED_SKY = new THREE.Color(0xb02414), RED_GND = new THREE.Color(0x2a0402), RED_BG = new THREE.Color(0x1c0202);
 // pre-compile every shader so nothing stutters on the Quest when a creature first appears
-const LATE = [whale.grp, kraken.grp, ...kraken.arms.map(a => a.tube.m), angler.grp, pred.grp, parasite.grp, coil.m, vhand.grp, lids, eye.grp, sandFall.p, debris.im, spines.im, jaw2.grp, jaw2.chamber, jaw2.stalk.m, ...lipTeeth.ims, credits.m, again.m];
+const LATE = [whale.grp, kraken.grp, ...kraken.arms.map(a => a.mesh), angler.grp, pred.grp, parasite.grp, coil.m, vhand.grp, lids, eye.grp, sandFall.p, debris.im, spines.im, jaw2.grp, jaw2.chamber, jaw2.stalk.m, ...lipTeeth.ims, credits.m, again.m];
 LATE.forEach(o => { o.visible = true; }); renderer.compile(scene, camera); LATE.forEach(o => { o.visible = false; });
 
 // =====================================================================
@@ -253,6 +253,26 @@ function updateTouch(xr) {
 const hud = document.getElementById('hud'), clock = new THREE.Clock();
 let snapReady = true, dim = 1;
 function say(line, dur = 3.4) { cardLine = line; cardLineUntil = S.t + dur; }
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+// A short kick followed by damped oscillation. Apply after sampling aim so the
+// camera never drags the target, and let the next input frame restore the pose.
+function impactMotion(t) {
+  if (!S.running || S.xr || reduceMotion.matches || t >= T.BLACK) return;
+  const kick = (start, decay) => {
+    const age = t - start;
+    return age < 0 ? 0 : smooth(0, 0.035, age) * Math.exp(-age * decay);
+  };
+  const force = 0.27 * kick(T.TUG, 4) + 0.39 * kick(T.P_BITE, 3)
+    + 0.44 * kick(T.ANG_SNAP, 5) + 0.42 * kick(T.LAND, 4)
+    + 0.44 * kick(T.ROLL, 2.8) + 0.46 * kick(T.MOUTH, 2.3)
+    + 0.8 * kick(T.SWALLOW, 1.8) + 0.9 * kick(T.INSIDE - 0.29, 4)
+    + 0.95 * kick(T.FEINT, 5) + 0.5 * kick(T.STRIKE, 3) + 1.4 * kick(T.CLAMP, 3.6);
+  if (force < 0.001) return;
+  const gain = force * (gyro ? 0.6 : 1);
+  camera.rotateX(gain * (0.046 * Math.sin(t * 43) + 0.02 * Math.cos(t * 71)));
+  camera.rotateY(gain * 0.055 * Math.sin(t * 35));
+  camera.rotateZ(gain * 0.082 * Math.sin(t * 27));
+}
 function frame() {
   const dt = QA_DT || Math.min(clock.getDelta(), 0.1), now = QA_DT ? QA_NOW : performance.now() / 1000;
   U.uTime.value = now;
@@ -263,7 +283,7 @@ function frame() {
   const xr = renderer.xr.isPresenting;
   S.t = t; S.dt = dt; S.now = now; S.xr = xr;
 
-  // ---- look (your head is always yours: nothing here ever turns or shakes the camera)
+  // ---- read the unmodified look direction before applying any screen effects
   if (!xr) { if (gyro) applyGyro(); else camera.rotation.set(pitch, -yaw, 0); }
   else { const c0 = renderer.xr.getCamera().cameras[0]; if (c0 && c0.viewport && c0.viewport.w) U.uPx.value = c0.viewport.w * 0.5 * c0.projectionMatrix.elements[5]; }
   camera.getWorldPosition(S.head); camera.getWorldDirection(S.fwd); camera.getWorldQuaternion(S.camQ);
@@ -307,6 +327,7 @@ function frame() {
   else if (t < T.INSIDE) { dimT = 0.42 * (1 - smooth(T.SWALLOW, T.INSIDE, t)) + 0.04; dread = 1; }
   else { dimT = 0.03; dread = t < T.BLACK ? 1 : 0; }
   if (!S.running) dimT = 1;
+  dimT *= 1 - 0.53 * smooth(T.KRAKEN - 0.45, T.KRAKEN + 0.85, t) * (1 - smooth(T.K_FLEE, T.K_GONE, t));
   dim += (dimT - dim) * Math.min(dt * (dimT < dim ? 1.2 : 0.7), 1);
   // red: how far the water has turned to the creature's own blood-red light (only during the emergence)
   const red = S.running ? smooth(T.ROCKS - 0.5, T.ROLL + 1.2, t) * (1 - smooth(T.SWALLOW, T.INSIDE, t)) : 0;
@@ -318,7 +339,7 @@ function frame() {
   if (SND.A.ac && S.running) {
     SND.setBus(SND.A.calmBus, (1 - Math.min(dread * 1.2, 1)) * (t < T.BREATHE ? 1 : 0));
     SND.setBus(SND.A.dreadBus, dread); SND.setBus(SND.A.reefBus, reefMusic * 0.9, 1.2);
-    SND.setUnder(t > T.JAW2 + 1.88 ? 330 : t > T.JAW2 + 1.25 ? 3700 : t > T.SWALLOW ? 650 : t > T.FALL + 0.5 && t < T.LAND + 0.6 ? 900 : 5200);
+    SND.setUnder(t > T.CLAMP + 0.09 ? 330 : t > T.FEINT - 0.1 ? 3700 : t > T.SWALLOW ? 650 : t > T.FALL + 0.5 && t < T.LAND + 0.6 ? 900 : 5200);
   }
   if (t > T.BREATHE - 1.2) once('quiet', () => SND.silence(1.0, 0.25));
 
@@ -452,6 +473,7 @@ function frame() {
     viewCam.position.set(tA.x + Math.sin(ang) * dist, tA.y + (+VIEW[3] || 0), tA.z + Math.cos(ang) * dist); viewCam.lookAt(tA);
     renderer.render(scene, viewCam); return;
   }
+  impactMotion(t);
   renderer.render(scene, camera);
 }
 renderer.setAnimationLoop(frame);

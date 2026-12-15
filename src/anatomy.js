@@ -31,22 +31,28 @@ export function fangGeo(r, len, bend, seg = 7, radial = 6, flat = 0.6) {
   for (let i = 0; i < seg; i++) for (let j = 0; j < radial; j++) { const a = i * (radial + 1) + j, b = a + radial + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
 }
-// a row of uneven teeth set along a curve, merged into one mesh. at(s) → { p: Vector3, n: Vector3 (out of the gum), t: Vector3 (toward the throat) }
-export function teethRow(n, at, { r = 0.01, len = 0.05, vary = 0.6, bend = 0.25, skip = 0.12 } = {}) {
-  const parts = [], q = new THREE.Quaternion(), m = new THREE.Matrix4(), up = new THREE.Vector3(0, 1, 0), zz = new THREE.Vector3(0, 0, 1), bas = new THREE.Matrix4();
-  for (let i = 0; i < n; i++) {
-    if (Math.random() < skip) continue;                                  // gaps where a tooth has broken off
-    const s = (i + rand(-0.25, 0.25)) / (n - 1), { p, n: nn, t } = at(clamp(s, 0, 1));
-    const L = len * (1 - vary * 0.5 + vary * Math.random()) * (Math.random() < 0.12 ? 1.6 : 1), R = r * (0.7 + 0.6 * Math.random()) * (L / len) ** 0.5;
-    const g = fangGeo(R, L, bend * rand(0.5, 1.4), 6, 5);
-    // orient: +y along the gum normal, +z curving toward the throat, with a crooked twist
-    const Y = nn.clone().normalize(), Z = t.clone().sub(Y.clone().multiplyScalar(t.dot(Y))).normalize(), X = new THREE.Vector3().crossVectors(Y, Z);
-    bas.makeBasis(X, Y, Z); q.setFromRotationMatrix(bas); q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(-0.25, 0.25), rand(-0.5, 0.5), rand(-0.2, 0.2))));
-    m.compose(p, q, new THREE.Vector3(1, 1, 1)); g.applyMatrix4(m);
-    const base = new Float32Array(g.attributes.position.count * 3); for (let k = 0; k < base.length; k += 3) base.set([p.x, p.y, p.z], k);
-    g.setAttribute('aBase', new THREE.BufferAttribute(base, 3)); parts.push(g);
+// Place a repeatable row along an arch. X follows the gum, Y points into
+// the bite and Z curves back into the mouth. Flat teeth have broad cutting edges.
+export function teethRow(count, at, { width, depth, length, bend, root = 0x964453 }) {
+  const parts = [], basis = new THREE.Matrix4();
+  const enamel = new THREE.Color(0xfff5dd), gum = new THREE.Color(root), tint = new THREE.Color();
+  for (let i = 0; i < count; i++) {
+    const s = (i + 0.5) / count;
+    const { p, n, t, size = 1 } = at(s, i);
+    const Y = n.normalize(), Z = t.addScaledVector(Y, -t.dot(Y)).normalize();
+    const X = new THREE.Vector3().crossVectors(Y, Z);
+    basis.makeBasis(X, Y, Z).setPosition(p);
+    const g = fangGeo(depth, length * size, bend, 9, 10, width / depth);
+    const pos = g.attributes.position, colors = [];
+    for (let k = 0; k < pos.count; k++) {
+      const h = pos.getY(k) / (length * size);
+      tint.copy(gum).lerp(enamel, 0.32 + 0.68 * Math.min(1, h * 3));
+      colors.push(tint.r, tint.g, tint.b);
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    parts.push(g.applyMatrix4(basis));
   }
-  return parts.length ? mergeAll(parts) : new THREE.BufferGeometry();
+  return mergeAll(parts);
 }
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export const mergeAll = parts => mergeGeometries(parts.map(g => (g.index ? g : g)), false);
